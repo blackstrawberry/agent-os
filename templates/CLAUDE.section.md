@@ -45,7 +45,8 @@ Incidents outrank plans by design; add `-k task` to find a design doc, not a tra
 
 ### Keeping memory cheap (How)
 - Promote a lesson to `07_known-risks.md` **before** archiving the incident -- that is what
-  makes archiving safe. Preview `agent-os-compact.sh`, apply via `/agent-os:archive`.
+  makes archiving safe. Preview `agent-os-compact.sh`; use the host's agent-os archive
+  command/skill or apply the script directly after approval.
 - `pin: true` = load-bearing forever, not important. Over-pinning kills cold detection.
 - `agent-os-health.sh` reports what has gone quiet (stale index, rotting tasks, over-pinning,
   unpromoted repeats, empty eval set, prompt over budget). Read-only.
