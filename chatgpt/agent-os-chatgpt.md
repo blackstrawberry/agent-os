@@ -1,7 +1,7 @@
 # agent-os — ChatGPT Project compatibility bundle
 
 > Generated file. Do not edit this copy by hand.
-> Version: 0.9.0
+> Version: 0.10.0
 > Public source: https://github.com/blackstrawberry/agent-os
 > Compatibility profile: `templates/chatgpt/profile.txt`
 
@@ -65,9 +65,9 @@ Choose capability-first, not product-name-first:
    shortlist by filename/frontmatter/path, then open at most the three strongest records.
 5. Code is ground truth; docs are source of truth. If they disagree, fix the docs in the same
    writable change. Never copy secrets into memory documents.
-6. Finish writable broad work by updating docs, setting the task `status: completed`, and moving
-   it to `prompts/tasks/completed/`. Read-only hosts instead report the exact closeout changes
-   that remain.
+6. Close writable broad work: promote `## Lessons` traps to `07_known-risks.md` or their
+   error doc, update docs, `status: completed`, move to `tasks/completed/`. Read-only
+   hosts report what is left.
 </Protocol>
 
 <Links>
@@ -126,7 +126,8 @@ one-file bug normally needs `error-check` only.
    `status: planned`, 3-8 useful `tags`, and relevant `files`.
    In a read-only host, return the proposed path/frontmatter and say it was not written.
 
-5. Done in a writable host -> `status: completed`, update `updated`, move to
+5. Done in a writable host -> promote each `## Lessons` trap to `docs/07_known-risks.md`
+   or the error doc with that root cause, then `status: completed`, update `updated`, move to
    `tasks/completed/`, and fill related docs/errors. Read-only hosts report those closeout
    changes instead of claiming them.
 </Steps>

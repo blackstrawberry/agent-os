@@ -37,6 +37,10 @@ summary: one-line summary
 ## Work log
 <!-- record as you go: files touched, decisions, rationale -->
 
+## Lessons
+<!-- a trap you hit here, one line each. Before closing, promote it to docs/07_known-risks.md
+     or bump the error doc with the same root cause. "none" if none. -->
+
 ## Verification
 <!-- how completion was confirmed (evidence) -->
 

@@ -157,7 +157,7 @@ bash /path/to/agent-os/scripts/init.sh [--no-eval] /path/to/project
 bash /path/to/agent-os/scripts/init.sh --update /path/to/project
 ```
 
-`init.sh`는 `.agent-os/`, root `CLAUDE.md`, root `AGENTS.md`를 하나의 canonical protocol에서 만든다. `--update`는 marker 밖 사용자 텍스트를 보존하고, malformed marker는 partial write 전에 중단한다.
+`init.sh`는 `.agent-os/`, root `CLAUDE.md`, root `AGENTS.md`를 하나의 canonical protocol에서 만든다. `--update`는 marker 밖 사용자 텍스트를 보존하고, malformed marker는 partial write 전에 중단한다. 로컬에서 고친 스크립트는 `KEPT`로 남기고 덮지 않는다(`--force`면 덮음). 손으로 합치기 전까지 릴리스 수정이 안 들어간다.
 
 그 뒤 실제 repo를 스캔해 Source of Truth 작성, 실제 실패로 eval set 작성, `git config core.hooksPath .agent-os/scripts/hooks`, 새 머신에서 portability 실행, `.agent-os/vocab.txt`에 프로젝트 별칭 추가를 한다.
 
@@ -206,7 +206,7 @@ writable host는 `.agent-os/prompts/tasks/NN_slug.md`를 실제 생성한다. wr
 
 ## 7. 메모리 유지보수
 
-`agent-os-health.sh`는 read-only다. stale index, cold memory budget, recurrence 3+ 미승격, 오래 열린 Task, over-pinning, 빈 eval set, prompt budget drift를 본다. durable lesson을 먼저 승격한 뒤 archive한다.
+`agent-os-health.sh`는 read-only다. 꺼진 commit gate(`core.hooksPath` 미설정, hook 모드 100644), stale index, 옛 indexer 가 버린 여러 줄 frontmatter 값, cold memory budget, recurrence 3+ 미승격, 오래 열린 Task, over-pinning, 빈 eval set, prompt budget drift를 본다. durable lesson을 먼저 승격한 뒤 archive한다.
 
 ---
 

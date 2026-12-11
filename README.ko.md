@@ -134,7 +134,7 @@ bash /path/to/agent-os/scripts/init.sh [--no-eval] /path/to/project
 bash /path/to/agent-os/scripts/init.sh --update /path/to/project
 ```
 
-설치기는 `.agent-os/`를 만들고 같은 프로토콜 블록을 루트 `CLAUDE.md`와 `AGENTS.md`에 넣는다. `--update`는 marker 밖 사용자 텍스트를 보존한다. 기존 Claude-only 설치에서는 빠진 `AGENTS.md`를 생성한다. marker가 깨져 있으면 partial write 전에 중단한다.
+설치기는 `.agent-os/`를 만들고 같은 프로토콜 블록을 루트 `CLAUDE.md`와 `AGENTS.md`에 넣는다. `--update`는 marker 밖 사용자 텍스트를 보존한다. 기존 Claude-only 설치에서는 빠진 `AGENTS.md`를 생성한다. marker가 깨져 있으면 partial write 전에 중단한다. 로컬에서 고친 스크립트(릴리스된 판의 해시가 아닌 것)는 `KEPT`로 알리고 덮지 않는다. 그 대신 릴리스 수정도 안 들어가니 손으로 합치거나 `--force`로 덮는다. `.agent-os/VERSION`에는 플러그인 버전이 남는다.
 
 초기화 후:
 

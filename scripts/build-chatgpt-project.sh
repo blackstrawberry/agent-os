@@ -7,6 +7,8 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || \
   root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
+case "${1-}" in -*) echo "build-chatgpt-project.sh: unknown option $1" >&2; exit 2 ;; esac
+
 profile="templates/chatgpt/profile.txt"
 instructions="templates/chatgpt/PROJECT_INSTRUCTIONS.md"
 outdir="${1:-chatgpt}"

@@ -1,5 +1,5 @@
 {
-  "description": "agent-os: nudge to compact when memory grows large",
+  "description": "agent-os: nudge when the commit gate is off or the index is missing or stale",
   "hooks": {
     "SessionStart": [
       {

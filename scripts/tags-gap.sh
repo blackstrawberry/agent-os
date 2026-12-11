@@ -16,13 +16,18 @@
 # by locale, silently. Task 17.
 export LC_ALL=C
 
+ALL=0
+for a in "$@"; do
+  case "$a" in
+    --all) ALL=1 ;;
+    *) echo "tags-gap.sh: unknown option $a" >&2; exit 2 ;;
+  esac
+done
+
 AOS=".agent-os"
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root" || exit 2
 [ -d "$AOS/prompts" ] || { echo "no $AOS/prompts here"; exit 0; }
-
-ALL=0
-[ "$1" = "--all" ] && ALL=1
 
 set --
 for f in "$AOS"/prompts/tasks/*.md "$AOS"/prompts/tasks/completed/*.md "$AOS"/prompts/errors/*.md; do
@@ -44,9 +49,23 @@ printf '%s\n' "$@" | awk -v all="$ALL" '
   }
   close(path)
   n++
+  # Same reading as reindex.sh get(): the key line plus the lines continuing it -- a
+  # block list (- a), or a [ ] wrapped or opened on the next line. Reading the first line
+  # only reported every such document as EMPTY (field survey 2026-12, R1).
   v = ""
-  for (i = 1; i <= nfm; i++) if (fm[i] ~ /^tags:/) { v = fm[i]; sub(/^tags:[ \t]*/, "", v); break }
-  sub(/^\[/, "", v); sub(/\]$/, "", v); gsub(/"/, "", v)
+  for (i = 1; i <= nfm; i++) if (fm[i] ~ /^tags:/) {
+    v = fm[i]; sub(/^tags:[ \t]*/, "", v)
+    if (v ~ /^#/) v = ""
+    if (v != "" && v !~ /^\[/ || v ~ /\]/) break
+    for (j = i + 1; j <= nfm && fm[j] !~ /^[A-Za-z_][A-Za-z0-9_-]*:/; j++) {
+      t = fm[j]; gsub(/^[ \t]+|[ \t]+$/, "", t)
+      if (t == "" || t ~ /^#/) continue
+      if (t ~ /^-/) { sub(/^-[ \t]*/, "", t); sub(/[ \t]+#.*$/, "", t); v = v (v == "" ? "" : ",") t }
+      else v = v " " t
+    }
+    break
+  }
+  sub(/^[ \t]*\[/, "", v); sub(/\][ \t]*(#.*)?$/, "", v); gsub(/"/, "", v)
   c = 0
   m = split(v, a, ",")
   for (i = 1; i <= m; i++) { gsub(/^[ \t]+|[ \t]+$/, "", a[i]); if (a[i] != "") c++ }

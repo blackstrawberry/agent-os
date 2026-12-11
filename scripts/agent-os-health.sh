@@ -29,7 +29,12 @@ idx="$AOS/prompts/index.jsonl"
 risks="$AOS/docs/07_known-risks.md"
 
 ONELINE=0
-[ "$1" = "--oneline" ] && ONELINE=1
+for a in "$@"; do
+  case "$a" in
+    --oneline) ONELINE=1 ;;
+    *) echo "agent-os-health.sh: unknown option $a" >&2; exit 2 ;;
+  esac
+done
 
 [ -f "$idx" ] || {
   [ "$ONELINE" -eq 1 ] || echo "[health] no index (run: sh $AOS/scripts/reindex.sh)"
@@ -56,12 +61,55 @@ PIN_CUT=$(ago "${AGENT_OS_PIN_STALE_DAYS:-180}")
 
 # Documents edited since the index was built. The index is only refreshed on commit,
 # so uncommitted work leaves every scan reading a stale catalogue -- and nothing said so.
+# Same document set and rule as the plugin's agent-os-notify.sh (keep them matched):
+# reindex.sh's set; and when the index is COMMITTED, only uncommitted docs count -- a
+# clone or pull writes docs after the index, which made every doc of a fresh clone
+# look stale (272 of 272 on one install, field survey 2026-12).
+# A doc's own mtime misses a delete, a move to completed/ (a rename keeps the mtime) and
+# a copied-in doc with an old mtime -- so its DIRECTORY counts too: adding, removing or
+# renaming an entry bumps the directory's mtime (field survey 2026-12, R15 re-measure).
+isdoc() {
+  case "$1" in */_TEMPLATE.md|*/manual-*.md|*/README.md) return 1 ;; esac
+  case "$1" in   # first match wins; * matches / here
+    $AOS/prompts/tasks/completed/*/*|$AOS/prompts/errors/*/*|$AOS/docs/adr/*/*) return 1 ;;
+    $AOS/prompts/tasks/completed/*.md) return 0 ;;
+    $AOS/prompts/tasks/*/*) return 1 ;;
+    $AOS/prompts/tasks/*.md|$AOS/prompts/errors/*.md|$AOS/docs/adr/*.md) return 0 ;;
+  esac
+  return 1
+}
 stale=0
-if [ -d "$AOS/prompts" ]; then
-  stale=$(find "$AOS/prompts" -name '*.md' -newer "$idx" 2>/dev/null \
-          | grep -v '_TEMPLATE\.md' | grep -vc '/manual-')
+if [ -e .git ] && [ -n "$(git ls-files -- "$idx" 2>/dev/null)" ]; then
+  while IFS= read -r l; do
+    p=${l#???}; p=${p#*" -> "}
+    isdoc "$p" && { [ "$p" -nt "$idx" ] || [ "${p%/*}" -nt "$idx" ]; } && stale=$((stale + 1))
+  done <<EOF
+$(git status --porcelain -uall -- "$AOS/prompts" "$AOS/docs/adr" 2>/dev/null)
+EOF
+else
+  for f in "$AOS"/prompts/tasks/*.md "$AOS"/prompts/tasks/completed/*.md "$AOS"/prompts/errors/*.md "$AOS"/docs/adr/*.md; do
+    isdoc "$f" && [ "$f" -nt "$idx" ] && stale=$((stale + 1))
+  done
+  for d in "$AOS"/prompts/tasks "$AOS"/prompts/tasks/completed "$AOS"/prompts/errors "$AOS"/docs/adr; do
+    [ "$d" -nt "$idx" ] && stale=$((stale + 1))
+  done
 fi
-[ -n "$stale" ] || stale=0
+
+# The commit gate. Two ways it is off without a word: core.hooksPath unset (per clone,
+# no checkout carries it), and a hook stored as 100644 -- Linux/macOS git then skips it
+# with only a hint. Same checks as portability-test 5b/5c and the session nudge.
+hook="$AOS/scripts/hooks/pre-commit"
+gate=""
+if [ -e .git ] && [ -f "$hook" ]; then
+  hp=$(git config core.hooksPath 2>/dev/null)
+  case "$hp" in
+    "") gate="off" ;;
+    "$AOS/scripts/hooks"|"$AOS/scripts/hooks/"|"$root/$AOS/scripts/hooks") ;;
+    *) gate="other:$hp" ;;
+  esac
+  case "$(git ls-files -s -- "$hook" 2>/dev/null)" in 100644*) noexec=1 ;; esac
+  [ -x "$hook" ] || noexec=1
+fi
 
 # The eval set is the only instrument that can say whether a rule still earns its
 # place. Measured across 19 installs, 17 still hold the shipped file untouched --
@@ -194,10 +242,46 @@ for f in kw rc files sev; do
   [ "$c" -eq 0 ] && DEAD="$DEAD $f"
 done
 
+# Multi-line values the index dropped. reindex.sh before task 32 read one line per key:
+# a block list (- a) became "", `summary: >` became ">", a wrapped [a, b, became "a, b,".
+# 142 documents across the installs had an empty `files` for this. Not a second parser:
+# the document side only DETECTS a multi-line form, the index side looks for what the
+# old reader left behind. Non-zero means the index was built by an old reindex.sh.
+LOST=$(LC_ALL=C awk '
+function fld(s, k) {
+  if (match(s, "\"" k "\":\"[^\"]*\"")) return substr(s, RSTART + length(k) + 4, RLENGTH - length(k) - 5)
+  return ""
+}
+function trace(v) { return v == "" || v ~ /^[>|][-+]?$/ || v ~ /,[ \t]*$/ }
+function opened(s,   t, o) { t = s; o = gsub(/\[/, "", t); t = s; return o > gsub(/\]/, "", t) }
+{
+  p = fld($0, "path"); if (p == "") next
+  ln = 0; nfm = 0
+  while ((getline line < p) > 0) {
+    gsub(/\r/, "", line)
+    if (++ln == 1) { if (line !~ /^---/) break; else continue }
+    if (line ~ /^---/) break
+    if (line ~ /^[ \t]*(#|$)/) continue
+    fm[++nfm] = line
+  }
+  close(p)
+  for (i = 1; i <= nfm; i++) {
+    if (fm[i] ~ /^files:/) k = "files"; else if (fm[i] ~ /^keywords:/) k = "kw"
+    else if (fm[i] ~ /^summary:/) k = "summary"; else continue
+    v = fm[i]; sub(/^[a-z]+:[ \t]*/, "", v); sub(/^#.*/, "", v)
+    nx = (i < nfm) ? fm[i + 1] : ""
+    multi = (v == "" && nx ~ /^[ \t]*[-[]/) || (v ~ /^\[/ && opened(v)) || v ~ /^[>|][-+]?$/
+    if (multi && trace(fld($0, k))) { n++; break }
+  }
+}
+END { print n + 0 }' "$idx")
+
 pending=0
 [ "$N" -gt "$MAX" ] && pending=1
 [ "$COLD" -ge "$NUDGE" ] && pending=1
 [ "$stale" -gt 0 ] && pending=1
+[ "$gate" = off ] && pending=1
+[ -n "${noexec-}" ] && pending=1
 [ "$ROT" -gt 0 ] && pending=1
 [ "$PINPCT" -gt "$PIN_MAX_PCT" ] && pending=1
 [ "$UNPIN" -gt 0 ] && pending=1
@@ -206,12 +290,15 @@ pending=0
 [ "$evalrows" -ge 0 ] && [ "$evalrows" -lt 3 ] && pending=1
 [ -n "$overbudget" ] && pending=1
 [ -n "$DEAD" ] && pending=1
+[ "$LOST" -gt 0 ] && pending=1
 [ "$AREAGAP" -gt 0 ] && pending=1
 [ ! -f "$risks" ] && [ "$NERR" -gt 0 ] && pending=1
 
 if [ "$ONELINE" -eq 1 ]; then
   [ "$pending" -eq 0 ] && exit 0
   parts=""
+  [ "$gate" = off ]                 && parts="$parts commit gate OFF (core.hooksPath unset);"
+  [ -n "${noexec-}" ]               && parts="$parts pre-commit not executable;"
   [ "$stale" -gt 0 ]                && parts="$parts index stale by $stale doc(s);"
   [ "$N" -gt "$MAX" ]               && parts="$parts $N entries (max $MAX);"
   [ "$COLD" -ge "$NUDGE" ]          && parts="$parts $COLD cold;"
@@ -222,6 +309,7 @@ if [ "$ONELINE" -eq 1 ]; then
   [ "$evalrows" -ge 0 ] && [ "$evalrows" -lt 3 ] && parts="$parts eval-set unwritten;"
   [ -n "$overbudget" ] && parts="$parts injected text over budget;"
   [ -n "$DEAD" ]       && parts="$parts dead ranking signal(s):$DEAD;"
+  [ "$LOST" -gt 0 ]    && parts="$parts $LOST doc(s) lost a multi-line value in the index;"
   echo "[agent-os]$parts run: sh $AOS/scripts/agent-os-health.sh"
   exit 0
 fi
@@ -238,6 +326,15 @@ else
 fi
 echo "[health] cold candidates: $COLD (finished, unreferenced, unpinned, older than $COLD_CUT)"
 
+case "$gate" in
+  off) echo "[health][warn] commit gate is OFF: core.hooksPath is unset, so nothing is linted on commit."
+       echo "[health]       run: git config core.hooksPath $AOS/scripts/hooks" ;;
+  other:*) echo "[health] core.hooksPath is set to ${gate#other:}, not $AOS/scripts/hooks -- make sure it chains to $hook." ;;
+esac
+[ -n "${noexec-}" ] && {
+  echo "[health][warn] $hook is not executable (file or git mode 100644) -- Linux/macOS git skips it."
+  echo "[health]       run: chmod +x $hook && git update-index --chmod=+x $hook   then commit"
+}
 [ "$stale" -gt 0 ] && {
   echo "[health][warn] $stale prompt doc(s) newer than the index -- every scan is reading a stale catalogue."
   echo "[health]       run: sh $AOS/scripts/reindex.sh   (health never writes)"
@@ -274,6 +371,10 @@ else
   printf '%s\n' "$REPORT" | awk '$1=="AREAGAP" { printf "[health][warn] area %s has %s errors but no known-risks coverage.\n", $2, $3 }'
 fi
 
+if [ "$LOST" -gt 0 ]; then
+  echo "[health][warn] $LOST doc(s) write files/keywords/summary over several lines and the index lost the value."
+  echo "[health]       The index was built by a reindex.sh older than this one. Run: sh $AOS/scripts/reindex.sh"
+fi
 if [ -n "$DEAD" ]; then
   echo "[health][warn] ranking signal(s) filled on zero documents:$DEAD"
   echo "[health]       rank.sh scores on these. Empty is indistinguishable from no match, so"

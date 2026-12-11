@@ -162,7 +162,7 @@ bash /path/to/agent-os/scripts/init.sh [--no-eval] /path/to/project
 bash /path/to/agent-os/scripts/init.sh --update /path/to/project
 ```
 
-`init.sh` creates `.agent-os/` plus root `CLAUDE.md` and `AGENTS.md` from one canonical protocol. `--update` changes only the marked block and preserves text outside it. A pre-0.8 Claude-only project gets the missing `AGENTS.md`; malformed markers abort before either host file is partially rewritten.
+`init.sh` creates `.agent-os/` plus root `CLAUDE.md` and `AGENTS.md` from one canonical protocol. `--update` changes only the marked block and preserves text outside it. A pre-0.8 Claude-only project gets the missing `AGENTS.md`; malformed markers abort before either host file is partially rewritten. Scripts edited locally are `KEPT`, not overwritten (`--force` overwrites); they then miss the release's fixes until merged by hand.
 
 Then build the verified source of truth, seed the eval set from real failures, enable `git config core.hooksPath .agent-os/scripts/hooks`, run portability on a new machine, and customize `.agent-os/vocab.txt` for project/domain aliases.
 
@@ -211,7 +211,7 @@ After implementation, writable mode syncs docs, records verified errors/decision
 
 ## 7. Memory maintenance
 
-`agent-os-health.sh` is read-only. Pay attention to stale indexes, cold memory over budget, recurrence 3+ without promotion, stale tasks, over-pinning, empty eval sets, and prompt-budget drift. Promote durable lessons before archiving; age alone never makes a document cold.
+`agent-os-health.sh` is read-only. Pay attention to a commit gate that is off (`core.hooksPath` unset or a hook stored as 100644), stale indexes, multi-line frontmatter values an old indexer dropped, cold memory over budget, recurrence 3+ without promotion, stale tasks, over-pinning, empty eval sets, and prompt-budget drift. Promote durable lessons before archiving; age alone never makes a document cold.
 
 ---
 

@@ -24,7 +24,12 @@ root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root" || exit 2
 
 VERBOSE=0
-[ "$1" = "-v" ] && VERBOSE=1
+for a in "$@"; do
+  case "$a" in
+    -v) VERBOSE=1 ;;
+    *) echo "portability-test.sh: unknown option $a" >&2; exit 2 ;;
+  esac
+done
 
 # Prefer the dogfooding copy; fall back to the distribution original so this runs
 # from either side of the two-copy layout.
@@ -207,7 +212,7 @@ esac
 
 # --- 5. the two script copies have not drifted (E0001) --------------------
 if [ -d scripts ] && [ -d "$AOS/scripts" ]; then
-  for n in reindex.sh check-prompts.sh rank.sh tags-gap.sh agent-os-compact.sh agent-os-health.sh portability-test.sh; do
+  for n in reindex.sh check-prompts.sh rank.sh tags-gap.sh agent-os-compact.sh agent-os-health.sh portability-test.sh next-id.sh; do
     [ -f "scripts/$n" ] || continue
     if cmp -s "scripts/$n" "$AOS/scripts/$n"; then
       report ok "2-copy sync: $n"
@@ -299,6 +304,111 @@ summary: s
   rm -rf "$t"
   [ "$got" = "ok/refused" ] && report ok "pre-commit lints a renamed prompt doc" \
                             || report FAIL "pre-commit lints a renamed prompt doc" "ok/refused (valid move commits, broken move refused)" "${got:-setup failed}"
+fi
+
+# --- 5e. attachments under tasks/ are not linted; a code-only commit is quiet --
+# Field survey 2026-12 (R3): `case tasks/*` matched tasks/assets/<dir>/notes.md too, so the
+# hook blocked attachment commits the full scan never looks at (4 times in a month).
+# R4: the "code changed without docs" warning fired on 27% of commits and changed
+# nothing (8% follow-up with it, 7% without), so it is gone. The blocking half stays
+# checked so a hook that passes everything cannot pass this.
+if [ -f "$hook" ] && [ -f "$AOS/scripts/check-prompts.sh" ] && command -v git >/dev/null 2>&1; then
+  t=$(mktemp -d) || exit 2
+  got=$(
+    cd "$t" || exit 9
+    git init -q . 2>/dev/null || exit 9
+    git config user.email t@t; git config user.name t; git config commit.gpgsign false
+    mkdir -p "$AOS/scripts/hooks" "$AOS/prompts/tasks/completed/assets" "$AOS/prompts/tasks/assets/x" "$AOS/prompts/errors/sub"
+    cp "$root/$hook" "$AOS/scripts/hooks/pre-commit"; chmod +x "$AOS/scripts/hooks/pre-commit"
+    cp "$root/$AOS/scripts/check-prompts.sh" "$AOS/scripts/check-prompts.sh"
+    git add -A . && git commit -qm init 2>/dev/null || exit 9
+    git config core.hooksPath "$AOS/scripts/hooks"
+    # code-only commit first, on a clean index, so a refusal below cannot mask it
+    echo x > code.txt; git add code.txt
+    out=$(git commit -m code 2>&1)
+    if printf '%s' "$out" | grep -qF '[pre-commit][warn]'; then r4=warned; else r4=quiet; fi
+    for p in tasks/assets/x/notes.md tasks/assets/notes.md tasks/completed/assets/x.md errors/sub/x.md; do
+      echo "no frontmatter" > "$AOS/prompts/$p"
+    done
+    git add -A "$AOS/prompts"
+    if git commit -qm assets >/dev/null 2>&1; then r1=ok; else r1=refused; fi
+    echo "no frontmatter" > "$AOS/prompts/tasks/99_x.md"; git add -A "$AOS/prompts"
+    if git commit -qm bad >/dev/null 2>&1; then r2=ok; else r2=refused; fi
+    git rm -q --cached "$AOS/prompts/tasks/99_x.md"; rm -f "$AOS/prompts/tasks/99_x.md"
+    echo "no frontmatter" > "$AOS/prompts/tasks/completed/98_x.md"; git add -A "$AOS/prompts"
+    if git commit -qm bad2 >/dev/null 2>&1; then r3=ok; else r3=refused; fi
+    git rm -q --cached "$AOS/prompts/tasks/completed/98_x.md"; rm -f "$AOS/prompts/tasks/completed/98_x.md"
+    printf '%s/%s/%s/%s' "$r1" "$r2" "$r3" "$r4"
+  )
+  rm -rf "$t"
+  [ "$got" = "ok/refused/refused/quiet" ] && report ok "pre-commit skips tasks/ attachments, still blocks docs, no docs warning" \
+    || report FAIL "pre-commit skips tasks/ attachments, still blocks docs, no docs warning" "ok/refused/refused/quiet" "${got:-setup failed}"
+fi
+
+# --- 5f. next-id.sh numbers right; the hook refuses a duplicate id ------------
+# Field survey 2026-12 (R11): parallel sessions on one tree took the same task number
+# (9 docs in 5 installs). The allocator cannot be atomic, so the commit-time check is
+# what stops it. "08" and 8 are one id ($((08)) is an octal error, hence awk +0);
+# a _ko/.ja translation pair is intended; an old duplicate must not block other work.
+NEXTID="$AOS/scripts/next-id.sh"; [ -f "$NEXTID" ] || NEXTID="scripts/next-id.sh"
+if [ -f "$NEXTID" ] && [ -f "$hook" ] && [ -f "$AOS/scripts/check-prompts.sh" ] && command -v git >/dev/null 2>&1; then
+  t=$(mktemp -d) || exit 2
+  got=$(
+    cd "$t" || exit 9
+    git init -q . 2>/dev/null || exit 9
+    git config user.email t@t; git config user.name t; git config commit.gpgsign false
+    T="$AOS/prompts/tasks"; E="$AOS/prompts/errors"
+    mkdir -p "$AOS/scripts/hooks" "$T/completed" "$E"
+    cp "$root/$hook" "$AOS/scripts/hooks/pre-commit"; chmod +x "$AOS/scripts/hooks/pre-commit"
+    cp "$root/$AOS/scripts/check-prompts.sh" "$AOS/scripts/check-prompts.sh"
+    mk() { printf -- '---\ntype: task\nid: %s\ntitle: t\nstatus: %s\ncreated: 2026-01-01\nupdated: 2026-01-01\ntags: [a]\narea: [meta]\nsummary: s\n---\n# t\n' "$2" "${3:-planned}" > "$T/$1"; }
+    nid() { sh "$root/$NEXTID" "$1" 2>/dev/null; echo "$?"; }
+    a1=$(nid task | tr '\n' ,); a2=$(nid error | tr '\n' ,)
+    mk 08_a.md '"08"'; mk completed/09_b.md '"09"' completed
+    a3=$(nid task | tr '\n' ,)
+    mk 99_c.md '"99"'; a4=$(nid task | tr '\n' ,)
+    printf -- '---\nid: E0013\n---\n' > "$E/E0013_x.md"; a5=$(nid error | tr '\n' ,)
+    rm "$E/E0013_x.md"; printf -- '---\nid: ERR-2026-x\n---\n' > "$E/ERR-2026-x.md"; a6=$(nid error | tr '\n' ,)
+    rm "$E/ERR-2026-x.md" "$T/99_c.md"
+    mk 07_x.md '"07"'; mk completed/07_y.md '"07"' completed    # old duplicate, pre-gate
+    git add -A . 2>/dev/null && git commit -qm init 2>/dev/null || exit 9
+    git config core.hooksPath "$AOS/scripts/hooks"
+    mk 10_d.md 8; git add -A "$AOS" 2>/dev/null                                 # 8 = "08"
+    out=$(git commit -m dup 2>&1) && d1=ok || d1=refused
+    printf '%s' "$out" | grep -qF "$T/08_a.md" && d2=named || d2=unnamed
+    git rm -q --cached "$T/10_d.md"; rm -f "$T/10_d.md"
+    mk 11_e.md '"11"'; mk completed/11_e_ko.md '"11"' completed; git add -A "$AOS" 2>/dev/null
+    git commit -qm pair >/dev/null 2>&1 && d3=ok || d3=refused
+    mk 12_f.md '"12"'; git add -A "$AOS" 2>/dev/null
+    git commit -qm other >/dev/null 2>&1 && d4=ok || d4=refused
+    printf '%s|%s|%s|%s|%s|%s|%s/%s/%s/%s' "$a1" "$a2" "$a3" "$a4" "$a5" "$a6" "$d1" "$d2" "$d3" "$d4"
+  )
+  rm -rf "$t"
+  want='01,0,|E0001,0,|10,0,|100,0,|E0014,0,|2,|refused/named/ok/ok'
+  [ "$got" = "$want" ] && report ok "next-id.sh numbers; hook refuses a duplicate id, allows pairs and old ones" \
+    || report FAIL "next-id.sh numbers; hook refuses a duplicate id, allows pairs and old ones" "$want" "${got:-setup failed}"
+fi
+
+# --- 5g. lint --report lists closed tasks whose ## Lessons went nowhere -------
+# Field survey 2026-12 (R8 B): lessons written in a task body stay outside the index,
+# the recurrence count and promotion. Only the fixed heading is read. A comment-only or
+# "none" section is empty; a task named in known-risks or an error doc (task: 45,
+# "태스크 44", "タスク46") counts as promoted.
+if [ -f "$AOS/scripts/check-prompts.sh" ]; then
+  t=$(mktemp -d) || exit 2
+  got=$(
+    cd "$t" || exit 9
+    mkdir -p "$AOS/prompts/tasks/completed" "$AOS/prompts/errors" "$AOS/docs"
+    mk() { printf -- '---\ntype: task\nid: "%s"\ntitle: t\nstatus: completed\ncreated: 2026-01-01\nupdated: 2026-01-01\ntags: [a, b, c]\narea: [meta]\nsummary: s\n---\n# t\n\n## Lessons\n%s\n\n## Verification\nok\n' "$1" "$2" > "$AOS/prompts/tasks/completed/$1_x.md"; }
+    mk 41 '<!-- only the template comment -->'; mk 42 'none'; mk 43 '- trap: foo broke bar'
+    mk 44 '- trap'; mk 45 '- trap'; mk 46 '- trap'
+    printf '### x\n- 출처: 태스크 44\n' > "$AOS/docs/07_known-risks.md"
+    printf -- '---\ntype: error\nid: E0001\ntask: "45"\n---\nsee タスク46\n' > "$AOS/prompts/errors/E0001_x.md"
+    sh "$root/$AOS/scripts/check-prompts.sh" --report 2>/dev/null | grep 'Lessons is not promoted' | sed 's|.*/||; s|_x\.md.*||' | tr '\n' ' '
+  )
+  rm -rf "$t"
+  [ "$got" = "43 " ] && report ok "lint --report lists unpromoted ## Lessons only" \
+    || report FAIL "lint --report lists unpromoted ## Lessons only" "43" "${got:-none}"
 fi
 
 # --- 6. the caller's locale does not change the answer --------------------
@@ -412,6 +522,78 @@ if [ -d "$AOS/prompts" ]; then
   [ "${bad:-1}" = 0 ] && report ok "every index line is one object with a path"                       || report FAIL "every index line is one object with a path" "0 malformed" "$bad malformed"
 fi
 
+# --- 6c. values written over several lines reach the index --------------------
+# Field survey 2026-12 (R1): get() read one line per key, so a block list became "",
+# `summary: >` became ">", a wrapped [a, b, became "a, b," -- 142 docs had an empty
+# `files` and `rank.sh -f` never found them. refs came from a grep of key lines only,
+# so a block-list related_tasks counted nothing. The referencing doc is 02, AFTER 01 in
+# glob order: a pool built while emitting would miss it.
+RX="$root/$AOS/scripts/reindex.sh"; [ -f "$RX" ] || RX="$root/scripts/reindex.sh"
+HX="$root/$AOS/scripts/agent-os-health.sh"; [ -f "$HX" ] || HX="$root/scripts/agent-os-health.sh"
+t=$(mktemp -d) || exit 2
+got=$(
+  cd "$t" || exit 9
+  mkdir -p "$AOS/prompts/tasks" "$AOS/prompts/errors"
+  cat > "$AOS/prompts/tasks/01_a.md" <<'EOF'
+---
+type: task
+id: "01"
+status: planned
+summary: >
+  folded one
+  two
+files:
+  - "src/a.sh"
+  - src/b.sh  # note
+keywords: [alpha, beta,
+  [^/]+ gamma]
+tags:
+  [x, y]
+area: [meta] # comment
+root_cause: |
+  literal one
+  literal two
+title: plain start
+  continues
+---
+EOF
+  cat > "$AOS/prompts/tasks/02_b.md" <<'EOF'
+---
+type: task
+id: "02"
+status: planned
+summary: one line, issue #12 stays
+files:   # comma separated
+keywords:
+related_tasks:
+  - "01"
+tags: [t]
+---
+EOF
+  i="$AOS/prompts/index.jsonl"
+  # health: a hand-written old-style line (block-list files indexed as "") counts as lost
+  printf '{"k":"task","id":"01","files":"","kw":"","summary":">","path":"%s"}\n' "$AOS/prompts/tasks/01_a.md" > "$i"
+  l1=$(sh "$HX" 2>/dev/null | grep -c 'lost the value')
+  sh "$RX" >/dev/null 2>&1
+  l2=$(sh "$HX" 2>/dev/null | grep -c 'lost the value')
+  a=$(grep '"id":"01"' "$i"); b=$(grep '"id":"02"' "$i")
+  r=""
+  for want in '"files":"src/a.sh, src/b.sh"' '"summary":"folded one two"' '"kw":"alpha, beta, [^/]+ gamma"' \
+              '"tags":"x, y"' '"area":"meta"' '"rc":"literal one literal two"' '"refs":1'; do
+    case "$a" in *"$want"*) ;; *) r="$r 01:$want" ;; esac
+  done
+  for want in '"files":""' '"kw":""' '"summary":"one line, issue #12 stays"' '"tags":"t"'; do
+    case "$b" in *"$want"*) ;; *) r="$r 02:$want" ;; esac
+  done
+  hit=$(sh "$root/$RANK" -f src/b.sh -n 3 2>/dev/null | grep -c '01_a\.md')
+  TG="$root/$AOS/scripts/tags-gap.sh"; [ -f "$TG" ] || TG="$root/scripts/tags-gap.sh"
+  case "$(sh "$TG" 2>/dev/null | head -1)" in *"EMPTY 0 "*) ;; *) r="$r tags-gap" ;; esac
+  printf '%s|%s|%s|%s' "${r:-ok}" "$l1" "$l2" "$hit"
+)
+rm -rf "$t"
+[ "$got" = "ok|1|0|1" ] && report ok "multi-line frontmatter reaches the index, refs, health, rank -f, tags-gap" \
+  || report FAIL "multi-line frontmatter reaches the index, refs, health, rank -f, tags-gap" "ok|1|0|1 (fields|lost before|lost after|rank hit)" "${got:-setup failed}"
+
 # --- 7. rank.sh rejects bad option values ---------------------------------
 # The option loop shifted 2 for every flag without checking that a value was there.
 # `-n` at the end of the line made `shift 2` fail, $# never shrank, and the loop spun
@@ -453,6 +635,30 @@ for flag in -n -q -f -k; do
                 || report FAIL "rank.sh rejects trailing $flag" "exit 2" \
                        "exit $rc$([ "$rc" = 124 ] && echo ' -- HUNG')"
 done
+
+# --- 8. every script rejects an option it does not know ---------------------
+# E0003, third occurrence (2026-12-10): `reindex.sh --help` ran a full reindex in
+# someone else's working tree. The rule "reject unknown options" was already written
+# down; only two scripts obeyed it and this suite only looked at rank.sh. So this is a
+# glob, not a list -- a script added later is covered without anyone remembering to.
+#
+# A script that FAILS this case runs for real, and reindex.sh writes by default, so
+# each one is started from an empty directory.
+bt=$(mktemp -d) || exit 2
+for d in "$AOS/scripts" scripts; do
+  for s in "$root/$d"/*.sh; do
+    [ -f "$s" ] || continue
+    case "${s##*/}" in
+      portability-test.sh) continue ;;  # ponytail: would recurse into itself; its guard is the first thing it runs
+      agent-os-notify.sh) continue ;;   # hook entry point: the host owns its argv and a non-zero exit blocks the session
+    esac
+    (cd "$bt" && run_capped 5 sh "$s" --bogus)
+    rc=$?
+    [ "$rc" = 2 ] && report ok "$d/${s##*/} rejects --bogus" \
+                  || report FAIL "$d/${s##*/} rejects --bogus" "exit 2" "exit $rc"
+  done
+done
+rm -rf "$bt"
 
 # --- verdict --------------------------------------------------------------
 if [ "$fail" -gt 0 ]; then

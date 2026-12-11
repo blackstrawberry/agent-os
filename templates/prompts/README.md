@@ -20,11 +20,11 @@ Keeps the agent from losing context by storing **requests (task)** and **mistake
 ```
 
 ## Rules
-- **Tasks**: `tasks/NN_slug.md` (2-digit number, kebab-case slug). Status flow: `planned -> in-progress -> completed` (or `blocked`). On completion, move to `tasks/completed/`.
+- **Tasks**: `tasks/NN_slug.md` (2-digit number, kebab-case slug). Status flow: `planned -> in-progress -> completed` (or `blocked`). On completion, move to `tasks/completed/`. Take the next number with `sh .agent-os/scripts/next-id.sh task` (or `error`); the linter refuses a commit whose id another doc already uses.
 - **Errors**: when the agent judges it made a mistake, it writes `errors/EXXXX_slug.md` itself (skill `error-log`).
 - **Scan first**: before working, use `task-scan` (related tasks) and `error-check` (past mistakes) to read frontmatter and gather context.
 - Frontmatter fields must match `_TEMPLATE.md`. If the schema changes, update the related skills in the same change.
-- **Not indexed / not linted**: `_TEMPLATE.md` and any `tasks/manual-*.md` are skipped by the indexer (`reindex.sh`) and the frontmatter linter (`check-prompts.sh`). Use a `manual-*.md` name for hand-written notes that are not tracked tasks.
+- **Not indexed / not linted**: `_TEMPLATE.md` and any `tasks/manual-*.md` are skipped by the indexer (`reindex.sh`) and the frontmatter linter (`check-prompts.sh`). Use a `manual-*.md` name for hand-written notes that are not tracked tasks. Attachments (screenshots, drafts, data) go under `tasks/assets/<date>_<topic>/`; anything in a subdirectory of `tasks/`, `tasks/completed/` or `errors/` is neither indexed nor linted.
 
 ## Scaling (don't let memory grow unbounded)
 - **Scan the index, not every file.** `.agent-os/prompts/index.jsonl` is a generated catalog (one compact line per task/error). Skills query it; regenerate with `sh .agent-os/scripts/reindex.sh` (the pre-commit hook keeps it fresh).

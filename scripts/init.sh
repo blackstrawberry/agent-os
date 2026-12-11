@@ -2,18 +2,24 @@
 # agent-os scaffolder. Installs the host-independent memory structure under .agent-os/
 # and thin host guidance at the repository root (CLAUDE.md + AGENTS.md).
 # Never overwrites project-owned memory.
-# Usage: bash init.sh [--update] [--no-eval] [target_dir]
+# Usage: bash init.sh [--update [--force]] [--no-eval] [target_dir]
+# --update replaces an installed script only if it is a released version (its hash
+# is in scripts/known-hashes.txt); a locally edited one is KEPT and reported.
+# --force overwrites those too.
 set -e
 
 AOS=".agent-os"
 WANT_EVAL=1
 UPDATE=0
+FORCE=0
 TARGET=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --eval) WANT_EVAL=1; shift ;;
     --no-eval) WANT_EVAL=0; shift ;;
     --update) UPDATE=1; shift ;;
+    --force) FORCE=1; shift ;;
+    -*) echo "init.sh: unknown option $1" >&2; exit 2 ;;
     *) TARGET="$1"; shift ;;
   esac
 done
@@ -23,32 +29,54 @@ PLUGIN_DIR=$(dirname "$SCRIPT_DIR")
 TPL="$PLUGIN_DIR/templates"
 PROTO="$TPL/AGENT_PROTOCOL.section.md"
 [ -f "$PROTO" ] || PROTO="$TPL/CLAUDE.section.md"
-AOS_VERSION=$( (cd "$PLUGIN_DIR" && git rev-parse --short HEAD) 2>/dev/null || date +%Y-%m-%d )
+# The released version from the manifest, plus the commit when PLUGIN_DIR is itself a
+# checkout root (a parent repo's hash would be wrong). A marketplace cache is not git,
+# and the old "hash or date" gave 19 installs a date and nothing to compare against.
+AOS_VERSION=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' \
+  "$PLUGIN_DIR/.claude-plugin/plugin.json" "$PLUGIN_DIR/.codex-plugin/plugin.json" 2>/dev/null | head -1)
+if pre=$(git -C "$PLUGIN_DIR" rev-parse --show-prefix 2>/dev/null) && [ -z "$pre" ] \
+   && sha=$(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null); then
+  AOS_VERSION="${AOS_VERSION:-unknown}+$sha"
+fi
+[ -n "$AOS_VERSION" ] || AOS_VERSION=$(date +%Y-%m-%d)
 [ -d "$TPL" ] || { echo "templates not found: $TPL"; exit 2; }
 [ -f "$PROTO" ] || { echo "protocol template not found: $PROTO"; exit 2; }
 
 TARGET="${TARGET:-$(pwd)}"
 cd "$TARGET"
 
+# put NAME SRC DST. Field survey 2026-12 (R10): 7 installs had edited 13 core scripts,
+# and a plain cmp-then-cp erased those edits (an indexer fix, a duplicate-id gate) on
+# the next --update without a copy. Overwrite only what a release shipped.
+KNOWN="$SCRIPT_DIR/known-hashes.txt"
+KEPT=0
+put() {
+  if [ ! -f "$3" ]; then
+    mkdir -p "$(dirname "$3")"; cp "$2" "$3"; echo "CREATE $3"; return 0
+  fi
+  if cmp -s "$2" "$3"; then echo "SAME   $3"; return 0; fi
+  if [ "$FORCE" -eq 0 ]; then
+    if [ ! -f "$KNOWN" ]; then
+      KEPT=$((KEPT + 1)); echo "KEPT   $3 (this plugin has no known-hashes.txt, so a local edit cannot be ruled out; --force to overwrite)"; return 0
+    fi
+    hv=$(tr -d '\r' < "$3" | cksum | awk '{ print $1, $2 }')
+    if ! grep -qxF "$1 $hv" "$KNOWN"; then
+      KEPT=$((KEPT + 1)); echo "KEPT   $3 (modified locally; compare with $2; --force to overwrite)"; return 0
+    fi
+  fi
+  cp "$2" "$3"; echo "UPDATE $3"
+}
+
 update_scripts() {
   for f in check-prompts.sh reindex.sh rank.sh tags-gap.sh bare-test.md \
-           agent-os-compact.sh agent-os-health.sh portability-test.sh; do
+           agent-os-compact.sh agent-os-health.sh portability-test.sh next-id.sh; do
     [ -f "$SCRIPT_DIR/$f" ] || continue
-    if [ -f "$AOS/scripts/$f" ] && cmp -s "$SCRIPT_DIR/$f" "$AOS/scripts/$f"; then
-      echo "SAME   $AOS/scripts/$f"
-    else
-      mkdir -p "$AOS/scripts"; cp "$SCRIPT_DIR/$f" "$AOS/scripts/$f"
-      echo "UPDATE $AOS/scripts/$f"
-    fi
+    put "$f" "$SCRIPT_DIR/$f" "$AOS/scripts/$f"
   done
-  if [ -f "$SCRIPT_DIR/pre-commit" ]; then
-    mkdir -p "$AOS/scripts/hooks"
-    if cmp -s "$SCRIPT_DIR/pre-commit" "$AOS/scripts/hooks/pre-commit" 2>/dev/null; then
-      echo "SAME   $AOS/scripts/hooks/pre-commit"
-    else
-      cp "$SCRIPT_DIR/pre-commit" "$AOS/scripts/hooks/pre-commit"
-      echo "UPDATE $AOS/scripts/hooks/pre-commit"
-    fi
+  [ -f "$SCRIPT_DIR/pre-commit" ] && put pre-commit "$SCRIPT_DIR/pre-commit" "$AOS/scripts/hooks/pre-commit"
+  if [ "$KEPT" -gt 0 ]; then
+    echo "NOTE   $KEPT locally edited script(s) KEPT. They also miss this release's fixes:"
+    echo "       merge by hand (diff each against the plugin copy), or rerun with --force."
   fi
   chmod +x "$AOS"/scripts/*.sh "$AOS"/scripts/hooks/pre-commit 2>/dev/null || true
   if [ -d .git ] || git rev-parse --git-dir >/dev/null 2>&1; then
@@ -85,6 +113,21 @@ update_templates() {
   insert_keys "$AOS/prompts/tasks/_TEMPLATE.md" \
     'keywords: []            # extra search keys, weight 3 like tags' \
     'files:                  # source paths this task touched -- what rank.sh -f matches on'
+  insert_lessons "$AOS/prompts/tasks/_TEMPLATE.md"
+}
+
+# The closing rule points at `## Lessons` (field survey 2026-12, R8): add the section to
+# an installed task template, before `## Verification` (else at the end). Insert only.
+insert_lessons() {
+  t="$1"
+  [ -f "$t" ] || return 0
+  grep -q '^## Lessons' "$t" && { echo "SAME   $t (## Lessons)"; return 0; }
+  awk -v done=0 '
+    !done && /^## Verification/ { print "## Lessons"; print "<!-- a trap you hit here, one line each. Before closing, promote it to docs/07_known-risks.md"; print "     or bump the error doc with the same root cause. \"none\" if none. -->"; print ""; done = 1 }
+    { print }
+    END { if (!done) { print ""; print "## Lessons"; print "<!-- a trap you hit here, one line each. Before closing, promote it to docs/07_known-risks.md"; print "     or bump the error doc with the same root cause. \"none\" if none. -->" } }
+  ' "$t" > "$t.tmp" && mv "$t.tmp" "$t"
+  echo "UPDATE $t (## Lessons added)"
 }
 
 report_theirs() {
@@ -101,9 +144,18 @@ report_theirs() {
 MARK_BEGIN='<!-- agent-os:begin -->'
 MARK_END='<!-- agent-os:end -->'
 
+# A guidance file that only imports another (`@AGENTS.md`, Claude Code's import syntax)
+# carries no block of its own; the block lives in the imported file. Two installs keep
+# CLAUDE.md as exactly that line, and --update aborted on them (0 markers).
+is_stub() {
+  [ -f "$1" ] && ! grep -q "$MARK_BEGIN" "$1" && grep -q '^@' "$1" \
+    && [ -z "$(grep -v '^@' "$1" | tr -d ' \t\r\n')" ]
+}
+
 validate_guidance() {
   f="$1"
   [ -f "$f" ] || return 0
+  is_stub "$f" && return 0
   b=$(grep -c "$MARK_BEGIN" "$f" || true)
   e=$(grep -c "$MARK_END" "$f" || true)
   if [ "$b" -ne 1 ] || [ "$e" -ne 1 ]; then
@@ -119,6 +171,10 @@ strip_guidance() {
 
 update_guidance() {
   f="$1"
+  if is_stub "$f"; then
+    echo "SKIP   $f (only imports $(grep '^@' "$f" | tr '\n' ' ')-- the block lives there)"
+    return 0
+  fi
   if [ ! -f "$f" ]; then
     cat "$PROTO" > "$f"
     echo "CREATE $f (agent-os protocol)"
@@ -170,7 +226,9 @@ update_guidance() {
 
 scaffold_guidance() {
   f="$1"
-  if [ -f "$f" ]; then
+  if is_stub "$f"; then
+    echo "SKIP   $f (only imports $(grep '^@' "$f" | tr '\n' ' ')-- the block lives there)"
+  elif [ -f "$f" ]; then
     if grep -q "$MARK_BEGIN" "$f" 2>/dev/null; then
       echo "SKIP   $f (agent-os section already present)"
     else
@@ -229,8 +287,16 @@ copy "$SCRIPT_DIR/bare-test.md"          "$AOS/scripts/bare-test.md"
 copy "$SCRIPT_DIR/agent-os-compact.sh"   "$AOS/scripts/agent-os-compact.sh"
 copy "$SCRIPT_DIR/agent-os-health.sh"    "$AOS/scripts/agent-os-health.sh"
 copy "$SCRIPT_DIR/portability-test.sh"   "$AOS/scripts/portability-test.sh"
+copy "$SCRIPT_DIR/next-id.sh"            "$AOS/scripts/next-id.sh"
 copy "$SCRIPT_DIR/pre-commit"            "$AOS/scripts/hooks/pre-commit"
 chmod +x "$AOS"/scripts/*.sh "$AOS"/scripts/hooks/pre-commit 2>/dev/null || true
+# Windows records a new file as 100644 whatever chmod said, and Linux/macOS git then
+# skips the hook in every clone (22 Windows installs, field survey 2026-12 R5). Stage
+# it as executable now; skipped where .agent-os is gitignored.
+if git rev-parse --git-dir >/dev/null 2>&1 && ! git check-ignore -q "$AOS/scripts/hooks/pre-commit" 2>/dev/null; then
+  git add --chmod=+x "$AOS/scripts/hooks/pre-commit" 2>/dev/null \
+    && echo "STAGE  $AOS/scripts/hooks/pre-commit (git mode 100755 -- commit it)" || true
+fi
 
 if [ "$WANT_EVAL" -eq 1 ]; then
   copy "$TPL/prompts/eval/README.md"      "$AOS/prompts/eval/README.md"

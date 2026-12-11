@@ -15,6 +15,9 @@
 #   rc     `root_cause`                       -- first-pass recurrence matching
 #   summary path                              -- summary is NOT truncated; see below
 #
+# A value may span lines: a block list (- a), a wrapped or next-line [ ], a > or |
+# block, an indented plain scalar. All are joined into one value (task 32).
+#
 # Summary is kept whole on purpose. Capping it at 160 characters was measured on a
 # 261-document repo: it damages 55% of the documents to save 27KB while the added
 # signal fields cost 34KB, so the index grows either way. Index size is a context
@@ -43,18 +46,32 @@
 # index.jsonl is tracked, that is a diff every contributor flips back. Task 17.
 export LC_ALL=C
 
+# The default action rewrites the index, so an argument this does not know must stop
+# here. `--help` used to fall through to a full reindex (E0003, third occurrence).
+case "${1-}" in
+  ""|--emit) ;;
+  -h|--help) echo "usage: reindex.sh              rebuild .agent-os/prompts/index.jsonl (WRITES)"
+             echo "       reindex.sh --emit FILE KIND   print one JSON line, write nothing"
+             echo "       AGENT_OS_INDEX_OUT=path      write the index somewhere else"; exit 0 ;;
+  *) echo "reindex.sh: unknown option $1 (see --help; with no arguments it rewrites the index)" >&2; exit 2 ;;
+esac
+
 AOS=".agent-os"
 
-# Marks the end of the reference pool on awk stdin. grep only emits lines matching
-# the related-key regex below, so no pool line can collide with it.
+# Marks the end of the reference-file list on awk stdin. Every line before it is a
+# path from the globs below, and none can equal this string.
 SEP="#--agent-os-file-list--"
 
-# Every inbound-reference line in one pass. awk splits them into the two pools:
-# a task id is matched only against fields that name a task (related_tasks, generic
-# related, and an error's `task:`); an error id only against related_errors / related.
-# Scoping them apart keeps a bare 2-digit task id from colliding with an error id.
+# The files whose reference lines feed the pool. The awk reads them itself: a key such
+# as `related_tasks:` followed by a block list (`- "28"` on the next lines) put nothing
+# on the key line, and the grep that used to build the pool only saw that line, so the
+# referenced document lost its inbound count (field survey 2026-12, R1). Builtins only.
+# ponytail: four directory levels under prompts/; grep -r went deeper. Deeper .md files
+# have not been seen in any install.
+# An unmatched glob stays literal; awk getline on it fails and adds nothing, so no
+# per-file test is needed (each one is a stat, and those are slow under MSYS).
 relpool() {
-  grep -rhE '^(related_tasks|related|task|related_errors):' "$AOS/prompts" 2>/dev/null
+  printf '%s\n' "$AOS"/prompts/*.md "$AOS"/prompts/*/*.md "$AOS"/prompts/*/*/*.md "$AOS"/prompts/*/*/*/*.md
 }
 
 # stdin = <pool lines> SEP <one "KIND PATH" line per document>
@@ -74,28 +91,104 @@ function esc(s,   out, i, c, L) {
   return out
 }
 
-function read_fm(path,   line, ln) {
+function read_fm(path,   line, ln, t) {
   # Mirrors v1: line 1 must open with ---, then collect until the next --- line.
   # A file with no frontmatter yields zero fields rather than an error, and an
   # empty file still produces an entry.
+  # fm[i] is a key line; fc[i] holds the lines that continue it (trimmed, newline
+  # joined): block-list items, a wrapped [ ], a > or | block, an indented plain scalar.
+  # Comment-only and blank lines are dropped; an unindented line that is none of those
+  # is ignored, as before.
   nfm = 0; ln = 0
   while ((getline line < path) > 0) {
     gsub(/\r/, "", line)
     ln++
     if (ln == 1) { if (line !~ /^---/) break; else continue }
     if (line ~ /^---/) break
-    fm[++nfm] = line
+    if (line ~ /^[A-Za-z_][A-Za-z0-9_-]*:/) { fm[++nfm] = line; fc[nfm] = ""; continue }
+    if (nfm == 0 || line ~ /^[ \t]*#/ || line ~ /^[ \t]*$/) continue
+    if (line !~ /^[ \t]/ && line !~ /^-([ \t]|$)/ && line !~ /^\[/ && line !~ /^\]/) continue
+    t = line; gsub(/^[ \t]+|[ \t]+$/, "", t)
+    fc[nfm] = fc[nfm] (fc[nfm] == "" ? "" : "\n") t
   }
   close(path)
 }
 
-function get(name,   i, v) {
-  # First frontmatter line keyed by name, with one layer of [ ] and " " peeled off,
-  # in the same order the v1 sed chain applied them.
+function islist(name) {
+  return name ~ /^(files|keywords|tags|area|related_tasks|related|related_errors|task)$/
+}
+
+function uncomment(v,   i, c, q, L) {
+  # A trailing " # note" outside double quotes. Only for list keys whose value is empty
+  # or a block-list item: in prose (summary, root_cause) "issue #12" is content.
+  if (index(v, "#") == 0) return v
+  if (v ~ /^#/) return ""
+  L = length(v); q = 0
+  for (i = 2; i <= L; i++) {
+    c = substr(v, i, 1)
+    if (c == "\"") q = !q
+    else if (c == "#" && !q && substr(v, i - 1, 1) ~ /[ \t]/) { v = substr(v, 1, i - 1); break }
+  }
+  sub(/[ \t]+$/, "", v)
+  return v
+}
+
+function opened(s,   t, o) {
+  # More [ than ] -- the list is still open. Counting, not "has a ]": a keyword such
+  # as `[^/]+` carries its own pair, and stopping at it cut a list in one install in half.
+  t = s; o = gsub(/\[/, "", t)
+  t = s; return o > gsub(/\]/, "", t)
+}
+
+function unq(s,   a) {
+  # One pair of surrounding quotes, double or single (SQ: a quote cannot sit in this
+  # single-quoted shell string).
+  a = substr(s, 1, 1)
+  if (length(s) >= 2 && (a == "\"" || a == SQ) && substr(s, length(s), 1) == a) s = substr(s, 2, length(s) - 2)
+  return s
+}
+
+function get(name,   i, v, n, L, j, t, out, lst) {
+  # The value of the first frontmatter key `name`. A one-line value gets one layer of
+  # [ ] and " " peeled off, in the order the v1 sed chain applied them -- unchanged.
+  # Values spanning lines used to be cut to their first line: a block list became "",
+  # `summary: >` became ">", a wrapped [a, b, became "a, b,". 142 documents across the
+  # installs had an empty `files` in the index for this (field survey 2026-12, R1).
   for (i = 1; i <= nfm; i++) {
     if (fm[i] ~ ("^" name ":")) {
       v = fm[i]
       sub("^" name ":[ \t]*", "", v)
+      lst = islist(name)
+      if (lst && (v == "" || v ~ /^#/)) v = uncomment(v)
+      # In [ ] only a comment after the closing bracket goes: "### heading" inside the
+      # list is a keyword in one install, and the old reader kept it.
+      if (lst && v ~ /^\[/ && match(v, /\][ \t]+#.*$/)) v = substr(v, 1, RSTART)
+      if (fc[i] != "") {
+        n = split(fc[i], L, "\n")
+        if (v == "" && L[1] ~ /^-([ \t]|$)/) {                 # block list
+          out = ""
+          for (j = 1; j <= n && L[j] ~ /^-([ \t]|$)/; j++) {
+            t = L[j]; sub(/^-[ \t]*/, "", t)
+            if (lst) t = uncomment(t)
+            t = unq(t)
+            if (t != "") out = out (out == "" ? "" : ", ") t
+          }
+          return out
+        }
+        if (v ~ /^[>|][-+]?$/) {                              # folded / literal block
+          out = L[1]
+          for (j = 2; j <= n; j++) out = out " " L[j]
+          return out
+        }
+        if ((v ~ /^\[/ && opened(v)) || (v == "" && L[1] ~ /^\[/)) {   # wrapped [ ]
+          for (j = 1; j <= n && (v == "" || opened(v)); j++) {
+            v = v (v == "" ? "" : " ") L[j]
+          }
+          sub(/^\[[ \t]*/, "[", v); sub(/,?[ \t]*\]$/, "]", v)
+        } else if (v != "" && v !~ /^\[/) {                      # plain multi-line scalar
+          for (j = 1; j <= n; j++) v = v " " L[j]
+        }
+      }
       sub(/^\[/, "", v)
       sub(/\]$/, "", v)
       sub(/^"/, "", v)
@@ -226,12 +319,43 @@ function emit(path, kind,   id, status, summary, area, tags, cat, pin, d, refs, 
     esc(summary), esc(path)
 }
 
-!past_sep {
-  if ($0 == sep) { past_sep = 1; next }
-  line = $0
-  gsub(/\r/, "", line)
+BEGIN { SQ = sprintf("%c", 39) }
+
+function addpool(line) {
   if (line ~ /^related_tasks:/ || line ~ /^task:/ || line ~ /^related:/) tpool = tpool line "\n"
   if (line ~ /^related_errors:/ || line ~ /^related:/)                   epool = epool line "\n"
+}
+
+function poolfile(path,   line, ln, infm, key, t) {
+  # Every reference key line anywhere in the file, body included, as the grep did.
+  # Inside the frontmatter, the items continuing such a key are added as "key: item"
+  # lines so they land in the right pool.
+  ln = 0; infm = 0; key = ""
+  while ((getline line < path) > 0) {
+    if (++ln > 1 && !infm) {       # body: one test per line, as cheap as the grep was
+      if (line ~ /^(related_tasks|related|task|related_errors):/) { gsub(/\r/, "", line); addpool(line) }
+      continue
+    }
+    gsub(/\r/, "", line)
+    if (ln == 1 && line ~ /^---/) { infm = 1; continue }
+    if (infm && line ~ /^---/) { infm = 0; key = ""; continue }
+    if (line ~ /^(related_tasks|related|task|related_errors):/) {
+      addpool(line)
+      key = ""
+      if (infm) { key = line; sub(/:.*/, "", key) }
+      continue
+    }
+    if (key == "" || line ~ /^[ \t]*#/ || line ~ /^[ \t]*$/) continue
+    if (line ~ /^[ \t]/ || line ~ /^-([ \t]|$)/ || line ~ /^\[/ || line ~ /^\]/) {
+      t = line; sub(/^[ \t]*-?[ \t]*/, "", t); addpool(key ": " t)
+    } else key = ""
+  }
+  close(path)
+}
+
+!past_sep {
+  if ($0 == sep) { past_sep = 1; next }
+  poolfile($0)
   next
 }
 $0 != "" {

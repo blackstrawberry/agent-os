@@ -7,6 +7,8 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || \
   root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
+[ $# -eq 0 ] || { echo "host-adapter-test.sh: takes no arguments (got $1)" >&2; exit 2; }
+
 fail=0
 pass=0
 ok() { pass=$((pass + 1)); [ "$1" ] && printf '  ok    %s\n' "$1"; }
@@ -70,28 +72,95 @@ if [ ! -f "$notify" ]; then
   bad "missing $notify"
 elif command -v python3 >/dev/null 2>&1; then
   nt=$(mktemp -d 2>/dev/null || mktemp -d -t aos-notify-test) || exit 2
-  # 1. A project that does not use agent-os must produce no output at all.
-  quiet=$( (cd "$nt" && sh "$root/$notify") 2>/dev/null )
-  [ -z "$quiet" ] && ok "notify hook stays silent outside agent-os projects" \
-                  || bad "notify hook spoke in a non-agent-os project"
-  # 2. Inside a real scaffold with something pending, the output must parse as the
-  #    documented SessionStart object -- never as a bare line and never as an array.
-  mkdir -p "$nt/p"
-  if sh scripts/init.sh --no-eval "$nt/p" >"$nt/init.out" 2>&1; then
-    spoken=$( (cd "$nt/p" && sh "$root/$notify") 2>/dev/null )
-    if [ -z "$spoken" ]; then
-      bad "notify hook said nothing in a scaffold with pending work"
-    elif printf '%s' "$spoken" | python3 -c '
+  # Run as Claude Code does (CLAUDE_PROJECT_DIR = project root), or unset with a cwd.
+  nfy() { (cd "$1" && CLAUDE_PROJECT_DIR="$2" sh "$root/$notify") 2>/dev/null || true; }
+  says() { printf '%s' "$1" | python3 -c '
 import json,sys
-d = json.load(sys.stdin)
-h = d["hookSpecificOutput"]
-assert h["hookEventName"] == "SessionStart", h["hookEventName"]
-assert h["additionalContext"].strip(), "empty additionalContext"
-' >/dev/null 2>&1; then
-      ok "notify hook emits a valid SessionStart object"
-    else
-      bad "notify hook output is not a valid SessionStart object: $(printf '%s' "$spoken" | head -1)"
-    fi
+h = json.load(sys.stdin)["hookSpecificOutput"]
+assert h["hookEventName"] == "SessionStart"
+assert sys.argv[1] in h["additionalContext"]
+' "$2" >/dev/null 2>&1; }
+  # 1. A project that does not use agent-os must produce no output at all.
+  [ -z "$(nfy "$nt" "$nt")" ] && ok "notify: silent outside agent-os projects" \
+                             || bad "notify spoke in a non-agent-os project"
+  # 2. Field survey 2026-12 (R2/R5): notify runs only binary checks, no health. Each
+  #    case is one fixable condition, and a clean repo must stay silent.
+  p="$nt/p"; mkdir -p "$p"
+  if (cd "$p" && git init -q . && git config user.email t@t && git config user.name t \
+      && git config commit.gpgsign false) >/dev/null 2>&1 \
+     && sh scripts/init.sh --no-eval "$p" >"$nt/init.out" 2>&1 \
+     && (cd "$p" && git add -A && git commit -qm init) >/dev/null 2>&1; then
+    h=.agent-os/scripts/hooks/pre-commit; i=.agent-os/prompts/index.jsonl
+    case "$(cd "$p" && git ls-files -s "$h")" in 100755*) ok "init: new install stages the hook as 100755" ;;
+      *) bad "init: new install hook mode is $(cd "$p" && git ls-files -s "$h" | cut -c1-6)" ;; esac
+    mkdir -p "$nt/g"
+    if (cd "$nt/g" && git init -q . && echo .agent-os/ > .gitignore) >/dev/null 2>&1 \
+       && sh scripts/init.sh --no-eval "$nt/g" >/dev/null 2>&1 && [ -f "$nt/g/CLAUDE.md" ] && [ -f "$nt/g/.agent-os/VERSION" ]; then
+      ok "init: completes where .agent-os is gitignored"
+    else bad "init: scaffold broke where .agent-os is gitignored"; fi
+    out=$(nfy "$p" "$p")
+    says "$out" "core.hooksPath" && ok "notify: gate off -> SessionStart object naming core.hooksPath" \
+                                 || bad "notify: gate off not reported as a valid object: $(printf '%s' "$out" | head -1)"
+    (cd "$p" && git config core.hooksPath .agent-os/scripts/hooks)
+    out=$(nfy "$p" "$p")
+    [ -z "$out" ] && ok "notify: healthy repo is silent" || bad "notify spoke in a healthy repo: $out"
+    (cd "$p" && git config --unset core.hooksPath)
+    out=$( (cd "$p/.agent-os" && unset CLAUDE_PROJECT_DIR && sh "$root/$notify") 2>/dev/null || true)
+    says "$out" "core.hooksPath" && ok "notify: no CLAUDE_PROJECT_DIR, subdirectory -> still finds the root" \
+                                 || bad "notify lost the root from a subdirectory: $out"
+    (cd "$p" && git config core.hooksPath .agent-os/scripts/hooks)
+    (cd "$p" && git update-index --chmod=-x "$h")
+    out=$(nfy "$p" "$p")
+    says "$out" "update-index --chmod=+x" && says "$out" "chmod +x" && ok "notify: hook stored 100644 -> chmod + update-index" \
+                                          || bad "notify missed a 100644 hook: $out"
+    (cd "$p" && git update-index --chmod=+x "$h")
+    mv "$p/$i" "$nt/idx"
+    out=$(nfy "$p" "$p")
+    says "$out" "reindex.sh" && ok "notify: no index -> reindex" || bad "notify missed a missing index: $out"
+    mv "$nt/idx" "$p/$i"
+    cp "$p/.agent-os/prompts/tasks/_TEMPLATE.md" "$p/.agent-os/prompts/tasks/01_new.md"
+    touch "$p/.agent-os/prompts/tasks/01_new.md"
+    out=$(nfy "$p" "$p")
+    hl=$( (cd "$p" && sh .agent-os/scripts/agent-os-health.sh --oneline) 2>/dev/null || true)
+    says "$out" "stale" && ok "notify: uncommitted doc newer than the index -> stale" || bad "notify missed a stale index: $out"
+    case "$hl" in *"index stale"*) ok "health agrees: index stale" ;; *) bad "health disagrees with notify on staleness: $hl" ;; esac
+    rm -f "$p/.agent-os/prompts/tasks/01_new.md"
+    # A clone writes docs AFTER the committed index; that is not staleness.
+    git clone -q "$p" "$nt/c" 2>/dev/null
+    (cd "$nt/c" && git config core.hooksPath .agent-os/scripts/hooks)
+    out=$(nfy "$nt/c" "$nt/c")
+    hl=$( (cd "$nt/c" && sh .agent-os/scripts/agent-os-health.sh --oneline) 2>/dev/null || true)
+    [ -z "$out" ] && ok "notify: fresh clone is silent (no checkout-order staleness)" || bad "notify spoke on a fresh clone: $out"
+    case "$hl" in *"index stale"*) bad "health calls a fresh clone stale: $hl" ;; *) ok "health agrees: fresh clone not stale" ;; esac
+    # Changes a doc's own mtime does not show (R15 re-measure): a move to completed/ keeps
+    # the mtime, a delete leaves no file, a copied-in doc can carry an old mtime. Each is
+    # checked with a committed index (clone c) and without git (n).
+    c="$nt/c"; T=.agent-os/prompts/tasks
+    sed 's/^id: .*/id: "02"/' "$c/$T/_TEMPLATE.md" > "$c/$T/02_a.md"; cp "$c/$T/02_a.md" "$c/$T/03_b.md"
+    sed -i 's/^id: .*/id: "03"/' "$c/$T/03_b.md" || true
+    (cd "$c" && sh .agent-os/scripts/reindex.sh && git add -A && git commit -qm docs) >/dev/null 2>&1 || true
+    mkdir -p "$nt/n2" && cp -r "$c/.agent-os" "$nt/n2/"
+    for w in move delete oldadd; do
+      for r in "$c" "$nt/n2"; do
+        (cd "$r" && sh .agent-os/scripts/reindex.sh) >/dev/null 2>&1 || true; sleep 1
+        says "$(nfy "$r" "$r")" "stale" && bad "notify: stale right after reindex ($w, $r)"
+        case $w in
+          move) mkdir -p "$r/$T/completed"; mv "$r/$T/02_a.md" "$r/$T/completed/02_a.md" ;;
+          delete) rm -f "$r/$T/03_b.md" ;;
+          oldadd) sed 's/^id: .*/id: "04"/' "$r/$T/_TEMPLATE.md" > "$r/$T/04_c.md"; touch -t 202001010000 "$r/$T/04_c.md" ;;
+        esac
+        out=$(nfy "$r" "$r")
+        hl=$( (cd "$r" && sh .agent-os/scripts/agent-os-health.sh --oneline) 2>/dev/null || true)
+        k=$([ "$r" = "$c" ] && echo tracked || echo no-git)
+        says "$out" "stale" && ok "notify: $w ($k) -> stale" || bad "notify missed a $w ($k): $out"
+        case "$hl" in *"index stale"*) ok "health: $w ($k) -> stale" ;; *) bad "health missed a $w ($k): $hl" ;; esac
+      done
+    done
+    # .agent-os without git: no gate to check, so no gate message (global config is not this repo's).
+    mkdir -p "$nt/n"; cp -r "$p/.agent-os" "$nt/n/"
+    out=$(nfy "$nt/n" "$nt/n")
+    case "$out" in *hooksPath*|*executable*) bad "notify reported a gate outside a git repo: $out" ;;
+                   *) ok "notify: no git -> no gate message" ;; esac
   else
     bad "notify fixture could not scaffold: $(head -1 "$nt/init.out")"
   fi
@@ -151,6 +220,60 @@ if [ -f "$t/project/CLAUDE.md" ] && [ -f "$t/project/AGENTS.md" ]; then
       && ok "malformed host file aborts before partial write" \
       || bad "malformed AGENTS caused partial CLAUDE update"
   fi
+fi
+
+# --update keeps a locally edited script (field survey 2026-12, R10): it overwrites
+# only versions listed in scripts/known-hashes.txt, and VERSION is the manifest version.
+hs() { tr -d '\r' < "$1" | cksum | awk '{ print $1, $2 }'; }
+nf=0
+for f in check-prompts.sh reindex.sh rank.sh tags-gap.sh bare-test.md agent-os-compact.sh \
+         agent-os-health.sh portability-test.sh next-id.sh pre-commit; do
+  grep -qxF "$f $(hs "scripts/$f")" scripts/known-hashes.txt 2>/dev/null || { nf=$((nf + 1)); bad "known-hashes.txt lacks the shipped $f -- run: sh scripts/gen-known-hashes.sh"; }
+done
+[ "$nf" -eq 0 ] && ok "known-hashes.txt lists every shipped script"
+if [ -f "$t/project/.agent-os/scripts/rank.sh" ]; then
+  cp "$t/project/CLAUDE.md" "$t/project/AGENTS.md"   # the case above left it malformed
+  r="$t/project/.agent-os/scripts/rank.sh"
+  upd() { sh scripts/init.sh --update "$@" "$t/project" 2>&1 | grep 'scripts/rank\.sh' | cut -c1-6 | tr -d ' '; }
+  old=$(git log --format=%H -n 2 -- scripts/rank.sh 2>/dev/null | sed -n 2p)
+  if [ -n "$old" ] && git show "$old:scripts/rank.sh" > "$r" 2>/dev/null && ! cmp -s "$r" scripts/rank.sh; then
+    [ "$(upd)" = UPDATE ] && ok "update replaces an older released script" || bad "update did not replace an older released script"
+  fi
+  sed 's/$/\r/' scripts/rank.sh > "$r"
+  [ "$(upd)" = UPDATE ] && ok "update replaces a CRLF copy of a released script" || bad "update kept a CRLF copy of a released script"
+  { cat scripts/rank.sh; echo "# local edit"; } > "$r"
+  [ "$(upd)" = KEPT ] && tail -1 "$r" | grep -q '^# local edit$' \
+    && ok "update keeps a locally edited script (KEPT)" || bad "update overwrote a locally edited script"
+  [ "$(upd --force)" = UPDATE ] && cmp -s "$r" scripts/rank.sh \
+    && ok "update --force overwrites a local edit" || bad "update --force did not overwrite"
+  # R8: the closing rule points at ## Lessons, and --update adds that section to an
+  # installed task template, once, right before ## Verification.
+  tt="$t/project/.agent-os/prompts/tasks/_TEMPLATE.md"
+  grep -v '^## Lessons' "$tt" | grep -v 'trap you hit here' | grep -v 'or bump the error doc with the same root cause' > "$t/tt" && mv "$t/tt" "$tt"
+  sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true
+  sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true
+  [ "$(grep -c '^## Lessons' "$tt")" = 1 ] && [ "$(grep '^## ' "$tt" | grep -A1 '^## Lessons' | tail -1)" = "## Verification" ] \
+    && ok "update adds ## Lessons once, before ## Verification" || bad "update ## Lessons: $(grep -n '^## ' "$tt" | tr '\n' ' ')"
+  awk '/^### Closing/,/^### Keeping/' templates/AGENT_PROTOCOL.section.md | grep -q 'Lessons.*07_known-risks' \
+    && ok "protocol Closing names ## Lessons and known-risks" || bad "protocol Closing lost the lessons rule"
+  # A CLAUDE.md that only imports AGENTS.md has no block of its own: --update must
+  # update AGENTS.md and leave the stub alone, not abort on 0 markers (2 installs).
+  cp "$t/project/CLAUDE.md" "$t/claude.bak"; printf '@AGENTS.md\n' > "$t/project/CLAUDE.md"
+  out=$(sh scripts/init.sh --update "$t/project" 2>&1) && [ "$(cat "$t/project/CLAUDE.md")" = "@AGENTS.md" ] \
+    && case "$out" in *"UPDATE AGENTS.md"*|*"AGENTS.md"*) true ;; *) false ;; esac \
+    && ok "update: @AGENTS.md stub CLAUDE.md is skipped, not an abort" || bad "update on @-import stub: $(printf '%s' "$out" | grep -m1 -E 'ABORT|CLAUDE')"
+  cp "$t/claude.bak" "$t/project/CLAUDE.md"
+  # VERSION: the manifest version; +hash only where the plugin dir is a checkout root.
+  want=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' .claude-plugin/plugin.json | head -1)
+  mkdir -p "$t/plug" "$t/vp"
+  cp -r scripts templates .claude-plugin .codex-plugin "$t/plug/" 2>/dev/null || true
+  sh "$t/plug/scripts/init.sh" --no-eval "$t/vp" >/dev/null 2>&1 || true
+  [ "$(cat "$t/vp/.agent-os/VERSION" 2>/dev/null)" = "$want" ] && ok "VERSION outside git = manifest version ($want)" \
+    || bad "VERSION outside git: $(cat "$t/vp/.agent-os/VERSION" 2>/dev/null) (want $want)"
+  sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true
+  if pre=$(git rev-parse --show-prefix 2>/dev/null) && [ -z "$pre" ] && sha=$(git rev-parse --short HEAD 2>/dev/null); then want="$want+$sha"; fi
+  [ "$(cat "$t/project/.agent-os/VERSION")" = "$want" ] && ok "VERSION here = $want" \
+    || bad "VERSION here: $(cat "$t/project/.agent-os/VERSION") (want $want)"
 fi
 
 rm -rf "$t"; trap - EXIT INT TERM

@@ -34,7 +34,7 @@ Skills select behavior by **capability**, not by product name. A connected app o
 - **Recurrence counting.** The same root cause bumps one record; at recurrence 3, prose is no longer enough — promote a known risk or build a mechanical gate.
 - **Decision records** (`.agent-os/docs/adr/`): rejected alternatives plus explicit revisit conditions.
 - **Bounded memory.** Cold finished/unreferenced/unpinned docs can be archived after durable lessons are promoted.
-- **Health checks.** Detect stale indexes, rotting tasks, over-pinning, empty evals and prompt-budget drift.
+- **Health checks.** Detect a commit gate that is off, stale indexes, rotting tasks, over-pinning, empty evals and prompt-budget drift.
 
 ## Install
 
@@ -154,7 +154,7 @@ git -C ~/.local/share/agent-os pull --ff-only
 bash ~/.local/share/agent-os/scripts/init.sh --update /absolute/path/to/your/project
 ```
 
-`--update` preserves all text outside the `<!-- agent-os:begin -->` / `<!-- agent-os:end -->` markers. A pre-0.8 Claude-only install is migrated by creating the missing `AGENTS.md`; malformed markers abort before either guidance file is partially rewritten.
+`--update` preserves all text outside the `<!-- agent-os:begin -->` / `<!-- agent-os:end -->` markers. A pre-0.8 Claude-only install is migrated by creating the missing `AGENTS.md`; malformed markers abort before either guidance file is partially rewritten. A script you edited locally (its hash is not a released version) is reported as `KEPT` and left alone -- it then also misses the release's fixes, so merge by hand or rerun with `--force`. `.agent-os/VERSION` records the plugin version.
 
 After scaffolding:
 
@@ -200,10 +200,10 @@ agent-os/
 ├── scripts/
 │   ├── build-chatgpt-project.sh
 │   ├── chatgpt-project-test.sh
-│   ├── init.sh
+│   ├── init.sh gen-known-hashes.sh known-hashes.txt
 │   ├── host-adapter-test.sh
 │   ├── reindex.sh rank.sh
-│   ├── check-prompts.sh tags-gap.sh
+│   ├── check-prompts.sh tags-gap.sh next-id.sh
 │   ├── agent-os-compact.sh agent-os-health.sh
 │   └── portability-test.sh
 ├── templates/

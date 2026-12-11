@@ -6,6 +6,8 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || \
   root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
+[ $# -eq 0 ] || { echo "chatgpt-project-test.sh: takes no arguments (got $1)" >&2; exit 2; }
+
 fail=0
 pass=0
 ok() { pass=$((pass + 1)); [ "$1" ] && printf '  ok    %s\n' "$1"; }

@@ -37,9 +37,9 @@ Choose capability-first, not product-name-first:
    shortlist by filename/frontmatter/path, then open at most the three strongest records.
 5. Code is ground truth; docs are source of truth. If they disagree, fix the docs in the same
    writable change. Never copy secrets into memory documents.
-6. Finish writable broad work by updating docs, setting the task `status: completed`, and moving
-   it to `prompts/tasks/completed/`. Read-only hosts instead report the exact closeout changes
-   that remain.
+6. Close writable broad work: promote `## Lessons` traps to `07_known-risks.md` or their
+   error doc, update docs, `status: completed`, move to `tasks/completed/`. Read-only
+   hosts report what is left.
 </Protocol>
 
 <Links>

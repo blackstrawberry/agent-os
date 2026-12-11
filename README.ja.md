@@ -134,7 +134,7 @@ bash /path/to/agent-os/scripts/init.sh [--no-eval] /path/to/project
 bash /path/to/agent-os/scripts/init.sh --update /path/to/project
 ```
 
-installer は `.agent-os/` を作り、同じ protocol block を root `CLAUDE.md` と `AGENTS.md` に入れる。`--update` は marker 外のユーザーテキストを保持する。旧 Claude-only install では欠けた `AGENTS.md` を追加する。marker が壊れていれば partial write 前に中断する。
+installer は `.agent-os/` を作り、同じ protocol block を root `CLAUDE.md` と `AGENTS.md` に入れる。`--update` は marker 外のユーザーテキストを保持する。旧 Claude-only install では欠けた `AGENTS.md` を追加する。marker が壊れていれば partial write 前に中断する。 ローカルで修正した script（リリース版のハッシュにないもの）は `KEPT` と報告して上書きしない。その代わりリリースの修正も入らないので、手でマージするか `--force` で上書きする。`.agent-os/VERSION` には plugin のバージョンが残る。
 
 初期化後:
 

@@ -157,7 +157,7 @@ bash /path/to/agent-os/scripts/init.sh [--no-eval] /path/to/project
 bash /path/to/agent-os/scripts/init.sh --update /path/to/project
 ```
 
-`init.sh` は `.agent-os/`, root `CLAUDE.md`, root `AGENTS.md` を一つの canonical protocol から作る。`--update` は marker 外のユーザーテキストを保持し、malformed marker は partial write 前に中断する。
+`init.sh` は `.agent-os/`, root `CLAUDE.md`, root `AGENTS.md` を一つの canonical protocol から作る。`--update` は marker 外のユーザーテキストを保持し、malformed marker は partial write 前に中断する。 ローカルで修正した script は `KEPT` として上書きしない（`--force` で上書き）。手でマージするまでリリースの修正は入らない。
 
 その後、実 repo scan から Source of Truth を作り、実際の失敗から eval set を作成し、`git config core.hooksPath .agent-os/scripts/hooks` を設定し、新しい machine で portability を実行し、`.agent-os/vocab.txt` に project/domain の別名を追加する。
 
@@ -206,7 +206,7 @@ writable host は `.agent-os/prompts/tasks/NN_slug.md` を実際に作る。writ
 
 ## 7. メモリ保守
 
-`agent-os-health.sh` は read-only。stale index、cold memory budget、recurrence 3+ の未昇格、長期 open Task、over-pinning、empty eval set、prompt budget drift を確認する。durable lesson を先に昇格してから archive する。
+`agent-os-health.sh` は read-only。止まった commit gate（`core.hooksPath` 未設定、hook のモード 100644）、stale index、古い indexer が落とした複数行 frontmatter 値、cold memory budget、recurrence 3+ の未昇格、長期 open Task、over-pinning、empty eval set、prompt budget drift を確認する。durable lesson を先に昇格してから archive する。
 
 ---
 

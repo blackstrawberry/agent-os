@@ -25,6 +25,14 @@
 # is the last thing this should have. Task 17.
 export LC_ALL=C
 
+APPLY=0
+for a in "$@"; do
+  case "$a" in
+    --apply) APPLY=1 ;;
+    *) echo "agent-os-compact.sh: unknown option $a" >&2; exit 2 ;;
+  esac
+done
+
 AOS=".agent-os"
 root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$root" || exit 2
@@ -32,8 +40,6 @@ idx="$AOS/prompts/index.jsonl"
 [ -f "$idx" ] || { echo "no $idx (run reindex.sh first)"; exit 0; }
 
 AGE_DAYS=${AGENT_OS_ARCHIVE_AGE_DAYS:-90}
-APPLY=0
-[ "$1" = "--apply" ] && APPLY=1
 
 # portable "N days ago" -> YYYY-MM-DD: GNU date, then BSD/macOS date, then perl, then python3
 cutoff=$(date -d "${AGE_DAYS} days ago" +%Y-%m-%d 2>/dev/null \
