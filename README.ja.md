@@ -19,7 +19,7 @@ agent-os の本体は特定モデルではなく `.agent-os/` にある。Task�
 
 | ホスト | エントリ | 継続ガイダンス | mutation capability |
 |---|---|---|---|
-| Claude Code | `.claude-plugin/`, `/agent-os:init`, `/agent-os:archive` | `CLAUDE.md` | local full mode |
+| Claude Code | `.claude-plugin/`, `/agent-os:init`, `/agent-os:archive`, `/agent-os:harvest` | `CLAUDE.md` | local full mode |
 | Codex | インストール済み Skill/plugin, `$agent-os` | `AGENTS.md` | Codex/local full mode |
 | ChatGPT Native | 現在の surface でインストール可能な plugin/Skill | plugin/Skill | 実際に expose された action + authorization 次第 |
 | ChatGPT Project compatibility | `chatgpt/agent-os-chatgpt.md` + Project instructions | Project files/instructions | 接続ツール/action 次第。Project 自体は shell runtime ではない |
@@ -153,6 +153,7 @@ installer は `.agent-os/` を作り、同じ protocol block を root `CLAUDE.md
 | 「今のミスを記録」 | `error-log` |
 | 「agent-os を初期化/更新」 | `agent-os-init` / Claude では `/agent-os:init`; local capability が必要 |
 | 「cold memory を整理」 | `agent-os-archive` / Claude では `/agent-os:archive`; local capability が必要 |
+| 「Claude のメモリの教訓をリポジトリへ」 | Claude のみ `/agent-os:harvest`; 一覧を出し人が選ぶ |
 
 作業は規模で分ける。trivial は即処理、local は過去 error を確認、broad のみ known-risks + prior task/ADR + error history を先に読む。
 

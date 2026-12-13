@@ -148,7 +148,7 @@ function unq(s,   a) {
   return s
 }
 
-function get(name,   i, v, n, L, j, t, out, lst) {
+function get(name,   i, v, n, L, j, t, out, lst, br) {
   # The value of the first frontmatter key `name`. A one-line value gets one layer of
   # [ ] and " " peeled off, in the order the v1 sed chain applied them -- unchanged.
   # Values spanning lines used to be cut to their first line: a block list became "",
@@ -189,10 +189,15 @@ function get(name,   i, v, n, L, j, t, out, lst) {
           for (j = 1; j <= n; j++) v = v " " L[j]
         }
       }
+      br = (v ~ /^\[/)
       sub(/^\[/, "", v)
       sub(/\]$/, "", v)
       sub(/^"/, "", v)
       sub(/"$/, "", v)
+      # A YAML single-quoted scalar (id: SQ 67 SQ) was indexed with its quotes and could
+      # not be found by id (hibiki tasks/67, 2026-12). Scalars only: a [ ] list keeps its
+      # quotes as before -- peeling a one-item list turned recurrence [SQ 12 SQ] into 12.
+      if (!br && v ~ ("^" SQ "[^" SQ "]*" SQ "$")) v = substr(v, 2, length(v) - 2)
       return v
     }
   }

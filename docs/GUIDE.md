@@ -194,6 +194,7 @@ After implementation, writable mode syncs docs, records verified errors/decision
 | “log that mistake” | `error-log` |
 | “initialize/update agent-os” | `agent-os-init` (Claude compatibility: `/agent-os:init`) — local capability required |
 | “clean up cold memory” | `agent-os-archive` (Claude compatibility: `/agent-os:archive`) — local capability required |
+| “what did Claude's memory learn about this repo?” | Claude only: `/agent-os:harvest` — lists feedback memories the repo's records lack; you pick what to promote |
 
 ---
 
@@ -232,7 +233,31 @@ sh scripts/chatgpt-project-test.sh
 
 ---
 
-## 9. Cheatsheet
+## 9. Command guards (Claude Code)
+
+**When.** A `tooling` or `env` trap tied to one command keeps coming back — `aws` run without `--profile`, say — and its error doc reaches `recurrence` 2–3. The protocol says to build a mechanical gate at 3; this is the one for a command. A trap not tied to a command wants a test or a commit gate instead.
+
+**How.**
+1. Copy [`examples/command-guard.sh`](examples/command-guard.sh) to `.claude/hooks/command-guard.sh` in the project and set its three values: `GUARD_CMD` (the command), `GUARD_REQUIRE` (the word it must carry; `--profile x` and `--profile=x` both count) and `GUARD_WHY` (the reason, naming the `07_known-risks.md` entry — this line is what the model reads when it is blocked).
+2. Merge [`examples/command-guard.settings.json`](examples/command-guard.settings.json) into `.claude/settings.json`. If the file exists, add the entry to `hooks.PreToolUse`; do not overwrite it. Set `if` to the same command (`Bash(aws *)`). Commit both files so everyone working in the repository gets the guard.
+3. Check it twice, and again after any edit to the script: ask a session to run the command without the flag (the tool result carries `command-guard: …` and the command does not run), then with it (it runs).
+
+The guard is POSIX `sh` plus one `awk` — no `jq`, no `node`. It reads the hook's stdin JSON, takes `tool_input.command`, and blocks with exit 2; Claude Code shows the stderr line to the model. It finds the command where a command starts (line start, after `;` `&&` `|` `(`, after `VAR=value` words, with or without a path, behind `sudo`, `env`, `time`, `timeout`, `xargs`, `nohup`, `exec`, `command` or `nice`), ignores it as an argument (`echo aws`) and drops `#` comments. Every occurrence must carry the word.
+
+**Cost.** `if` keeps other calls free: on one measured Windows PC a non-matching call took 21–28 ms with `if` and 861–919 ms without it, because the guard process was not started. A matching call pays for one `sh` + `awk` (about 0.4 s on that PC).
+
+**Limits** (measured in agent-os task 42, Claude Code 2.1.346):
+- It catches a model that forgets the flag. It is not a security boundary. For an irreversible command, also deny it in permissions or check it at commit or deploy time.
+- `if` misses some forms: `bash -c "aws …"` and an absolute path (`/usr/bin/aws …`) did not start the guard, and the command ran. A command Claude Code cannot split (with `$(…)` or backticks) starts the guard even when it is unrelated — cost only.
+- A failing guard opens, mostly. A guard that timed out or exited 1 let the command run, and so did a wrong path under Git Bash (bash exits 127). Where `sh` is dash (Debian, Ubuntu), a missing guard file or a syntax error makes `sh` exit 2 and blocks every matching call — keep single quotes out of the three values. `"onFailure": "block"` (Claude Code 2.1.295+) closes it, but then every hook timeout blocks a normal command too — weigh that on a machine where hooks time out often. One field guard timed out twice in about 1,700 calls; both commands ran.
+- The guard's own parsing misses a command after a shell keyword (`do aws …`, `then aws …`), inside backticks or a quoted `"$(…)"`, after a wrapper option that takes a value (`sudo -u admin aws …`) and after a leading redirect (`>/dev/null aws …`). It reads heredoc lines as commands, so a heredoc that mentions the command can be blocked. An input of several hundred kilobytes can outrun the timeout, and the command then runs. It blocks a call that sets the profile by environment instead of the flag (`AWS_PROFILE=dev aws …`); change the rule if that form is allowed. Broken input lets the command run.
+- `GUARD_CMD` is the command name only: it cannot single out `npm run deploy` without guarding every `npm` call.
+- `if` holds one permission rule. The PowerShell tool needs its own handler (`PowerShell(aws *)`); the guard's parsing was only checked against shell syntax.
+- Claude Code only. How to do the same in Codex has not been checked.
+
+---
+
+## 10. Cheatsheet
 
 | Thing | What it is |
 |---|---|
@@ -248,5 +273,6 @@ sh scripts/chatgpt-project-test.sh
 | `rank.sh` | bounded relevance retrieval |
 | `host-adapter-test.sh` | Claude/Codex distribution gate |
 | `chatgpt-project-test.sh` | ChatGPT Project distribution gate |
+| `docs/examples/command-guard.*` | example PreToolUse command guard (§9) |
 
 See [CONCEPT.md](CONCEPT.md) for the design rationale.

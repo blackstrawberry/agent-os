@@ -189,6 +189,7 @@ writable host は `.agent-os/prompts/tasks/NN_slug.md` を実際に作る。writ
 | 「今のミスを記録」 | `error-log` |
 | 「agent-os を初期化/更新」 | `agent-os-init` (Claude: `/agent-os:init`) — local capability が必要 |
 | 「cold memory を整理」 | `agent-os-archive` (Claude: `/agent-os:archive`) — local capability が必要 |
+| 「Claude のメモリにだけあるこのリポジトリの教訓は？」 | Claude のみ: `/agent-os:harvest` — リポジトリの記録にない feedback メモリを一覧にし、昇格させるものは人が選ぶ |
 
 ---
 
@@ -225,7 +226,31 @@ sh scripts/chatgpt-project-test.sh
 
 ---
 
-## 9. チートシート
+## 9. コマンドガード (Claude Code)
+
+**いつ.** 一つのコマンドに結びついた `tooling` ・ `env` の落とし穴が繰り返され(例: `aws` を `--profile` なしで実行する)、その Error 文書が `recurrence` 2〜3 に達したとき。プロトコルは 3 で機械的ゲートを作れと言う — コマンドに対するゲートがこれである。コマンドに結びつかない落とし穴にはテストかコミットゲートが合う。
+
+**どうやって.**
+1. [`examples/command-guard.sh`](examples/command-guard.sh) をプロジェクトの `.claude/hooks/command-guard.sh` にコピーし、三つの値を決める。`GUARD_CMD`(コマンド)、`GUARD_REQUIRE`(必要な語。`--profile x` と `--profile=x` のどちらも合う)、`GUARD_WHY`(理由。`07_known-risks.md` の項目名を入れる — ブロックされたときにモデルが読む文がこれである)。
+2. [`examples/command-guard.settings.json`](examples/command-guard.settings.json) を `.claude/settings.json` にマージする。ファイルが既にあれば上書きせず、`hooks.PreToolUse` に項目を足す。`if` は同じコマンドにする(`Bash(aws *)`)。リポジトリで作業する全員がガードを受け取れるよう、二つのファイルをコミットする。
+3. 二度確認し、スクリプトを直すたびにまた確認する。セッションにそのコマンドをフラグなしで実行させると、ツール結果に `command-guard: …` が出てコマンドは実行されないはずである。フラグを付ければ実行されるはずである。
+
+ガードは POSIX `sh` と `awk` 一つ — `jq` ・ `node` は要らない。フックの stdin JSON から `tool_input.command` を取り出し、exit 2 でブロックする。Claude Code は stderr の一行をモデルに見せる。コマンドはコマンドが始まる位置(行頭、`;` `&&` `|` `(` の後、`VAR=値` の後、パス付きでも、`sudo` ・ `env` ・ `time` ・ `timeout` ・ `xargs` ・ `nohup` ・ `exec` ・ `command` ・ `nice` の後)で探し、引数として出たもの(`echo aws`)は無視し、`#` コメントは捨てる。対象コマンドが複数回出れば、すべてがその語を持つ必要がある。
+
+**コスト.** `if` が他の呼び出しを無料にする。計測した Windows PC 一台で、一致しない呼び出しは `if` ありで 21〜28 ms、なしで 861〜919 ms だった(ガードのプロセスを起動しなかった)。一致する呼び出しは `sh` + `awk` 一回分を払う(その PC で約 0.4 秒)。
+
+**限界**(agent-os タスク 42 で計測、Claude Code 2.1.346):
+- フラグを落とすモデルを捕まえるもので、セキュリティ境界ではない。取り消せないコマンドは権限(permissions)でも拒否するか、コミット・デプロイ時点で検査する。
+- `if` が見逃す形がある。`bash -c "aws …"` と絶対パス(`/usr/bin/aws …`)はガードを起動せず、コマンドは実行された。Claude Code が分割できないコマンド(`$(…)` ・ バッククォート)は、無関係なコマンドでもガードを起動する — コストだけがかかる。
+- ガードが失敗すると、たいてい開く。タイムアウト・exit 1 ではコマンドが実行され、Git Bash でパスを誤ったときも実行された(bash は 127 で終わる)。`sh` が dash の環境(Debian ・ Ubuntu)では、ガードのファイルがないか文法エラーがあると `sh` が 2 で終わり、一致する呼び出しをすべてブロックする — 三つの値にシングルクォートを入れない。`"onFailure": "block"`(Claude Code 2.1.295 以上)なら閉じるが、その場合フックがタイムアウトするたびに正常なコマンドもブロックされる — フックのタイムアウトが多いマシンではその代償を検討する。現場のガード一つは約 1,700 回の呼び出し中 2 回タイムアウトし、2 回ともコマンドは実行された。
+- ガード自身の解析は、シェル予約語の後のコマンド(`do aws …` ・ `then aws …`)、バッククォートと引用符付きの `"$(…)"` の中、値を取るラッパーのオプションの後(`sudo -u admin aws …`)、先頭のリダイレクトの後(`>/dev/null aws …`)を見逃す。heredoc の行もコマンドとして読むので、そのコマンドに触れる heredoc はブロックされることがある。数百 KB の入力はタイムアウトを超えることがあり、そのときコマンドは実行される。フラグの代わりに環境変数でプロファイルを渡す呼び出し(`AWS_PROFILE=dev aws …`)はブロックする — その形を許すならルールを直す。壊れた入力ならコマンドを実行させる。
+- `GUARD_CMD` はコマンド名だけを見る。`npm` の呼び出しをすべて守らずに `npm run deploy` だけを選ぶことはできない。
+- `if` には権限ルールを一つだけ入れられる。PowerShell ツールにはハンドラーを別に置く(`PowerShell(aws *)`)。ガードの解析はシェル文法でしか確認していない。
+- Claude Code 専用。Codex で同じことをする方法は確認していない。
+
+---
+
+## 10. チートシート
 
 | 項目 | 意味 |
 |---|---|
@@ -241,5 +266,6 @@ sh scripts/chatgpt-project-test.sh
 | `rank.sh` | bounded relevance retrieval |
 | `host-adapter-test.sh` | Claude/Codex distribution gate |
 | `chatgpt-project-test.sh` | ChatGPT Project distribution gate |
+| `docs/examples/command-guard.*` | PreToolUse コマンドガードの例(§9) |
 
 設計理由は [CONCEPT.ja.md](CONCEPT.ja.md) を参照。

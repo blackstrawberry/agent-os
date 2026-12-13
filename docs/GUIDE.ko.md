@@ -189,6 +189,7 @@ writable host는 `.agent-os/prompts/tasks/NN_slug.md`를 실제 생성한다. wr
 | “방금 실수 기록” | `error-log` |
 | “agent-os 초기화/업데이트” | `agent-os-init` (Claude: `/agent-os:init`) — local capability 필요 |
 | “콜드 메모리 정리” | `agent-os-archive` (Claude: `/agent-os:archive`) — local capability 필요 |
+| “Claude 메모리에만 있는 이 저장소 교훈은?” | Claude 전용: `/agent-os:harvest` — 저장소 기록에 없는 feedback 메모리 목록을 내고, 올릴 것은 사람이 고른다 |
 
 ---
 
@@ -225,7 +226,31 @@ sh scripts/chatgpt-project-test.sh
 
 ---
 
-## 9. 치트시트
+## 9. 명령 가드 (Claude Code)
+
+**언제.** 명령 하나에 묶인 `tooling` · `env` 함정이 되풀이되고(예: `aws` 를 `--profile` 없이 돌린다) 그 에러 문서가 `recurrence` 2~3 에 이를 때다. 프로토콜은 3 이면 기계적 게이트를 만들라고 한다 — 명령에 대한 게이트가 이것이다. 명령에 묶이지 않은 함정에는 테스트나 커밋 게이트가 맞다.
+
+**어떻게.**
+1. [`examples/command-guard.sh`](examples/command-guard.sh) 를 프로젝트의 `.claude/hooks/command-guard.sh` 로 복사하고 세 값을 정한다. `GUARD_CMD`(명령), `GUARD_REQUIRE`(있어야 하는 낱말. `--profile x` 와 `--profile=x` 둘 다 맞다), `GUARD_WHY`(이유. `07_known-risks.md` 항목 이름을 넣는다 — 막혔을 때 모델이 읽는 문장이 이것이다).
+2. [`examples/command-guard.settings.json`](examples/command-guard.settings.json) 을 `.claude/settings.json` 에 합친다. 파일이 이미 있으면 덮어쓰지 말고 `hooks.PreToolUse` 에 항목을 더한다. `if` 는 같은 명령으로 둔다(`Bash(aws *)`). 저장소에서 일하는 모두가 가드를 받도록 두 파일을 커밋한다.
+3. 두 번 확인하고, 스크립트를 고칠 때마다 다시 확인한다. 세션에 그 명령을 플래그 없이 돌리라고 시키면 도구 결과에 `command-guard: …` 가 나오고 명령은 돌지 않아야 한다. 플래그를 붙이면 돌아야 한다.
+
+가드는 POSIX `sh` 와 `awk` 하나다 — `jq` · `node` 가 필요 없다. 훅의 stdin JSON 에서 `tool_input.command` 를 꺼내고, exit 2 로 막는다. Claude Code 는 stderr 한 줄을 모델에 보여 준다. 명령은 명령이 시작하는 자리(줄 처음, `;` `&&` `|` `(` 뒤, `VAR=값` 뒤, 경로가 붙어도, `sudo` · `env` · `time` · `timeout` · `xargs` · `nohup` · `exec` · `command` · `nice` 뒤)에서 찾고, 인자로 나온 것(`echo aws`)은 무시하며, `#` 주석은 버린다. 대상 명령이 여러 번 나오면 전부 그 낱말을 가져야 한다.
+
+**비용.** `if` 가 다른 호출을 공짜로 둔다. 잰 Windows PC 한 대에서, 맞지 않는 호출은 `if` 가 있을 때 21~28 ms, 없을 때 861~919 ms 였다(가드 프로세스를 띄우지 않았다). 맞는 호출은 `sh` + `awk` 한 번 값을 낸다(그 PC 에서 약 0.4 초).
+
+**한계**(agent-os 태스크 42 에서 잼, Claude Code 2.1.346):
+- 플래그를 빠뜨리는 모델을 잡는 것이지 보안 장치가 아니다. 되돌릴 수 없는 명령은 권한(permissions)으로도 막거나 커밋 · 배포 시점에 검사한다.
+- `if` 가 놓치는 꼴이 있다. `bash -c "aws …"` 와 절대경로(`/usr/bin/aws …`)는 가드를 띄우지 않았고 명령이 돌았다. Claude Code 가 나누지 못하는 명령(`$(…)` · 백틱)은 상관없는 명령이어도 가드를 띄운다 — 비용만 든다.
+- 가드가 실패하면 대개 열린다. 시간 초과 · exit 1 이면 명령이 돌았고, Git Bash 에서 경로가 틀렸을 때도 돌았다(bash 는 127 로 끝난다). `sh` 가 dash 인 곳(Debian · Ubuntu)에서는 가드 파일이 없거나 문법 오류가 있으면 `sh` 가 2 로 끝나 맞는 호출을 전부 막는다 — 세 값에 작은따옴표를 넣지 않는다. `"onFailure": "block"`(Claude Code 2.1.295 이상)이면 닫히지만, 그러면 훅이 시간 초과될 때마다 정상 명령도 막힌다 — 훅 시간 초과가 잦은 머신이면 그 값을 따져 본다. 현장의 가드 하나는 약 1,700번 호출 중 두 번 시간 초과됐고, 두 번 다 명령이 돌았다.
+- 가드 자신의 해석은 셸 예약어 뒤의 명령(`do aws …` · `then aws …`), 백틱과 따옴표 친 `"$(…)"` 안, 값을 받는 감싸기 옵션 뒤(`sudo -u admin aws …`), 앞에 온 리다이렉트 뒤(`>/dev/null aws …`)를 놓친다. heredoc 의 줄도 명령으로 읽으므로, 그 명령을 언급하는 heredoc 은 막힐 수 있다. 수백 KB 의 입력은 시간 초과를 넘길 수 있고, 그러면 명령이 돈다. 플래그 대신 환경변수로 프로필을 주는 호출(`AWS_PROFILE=dev aws …`)은 막는다 — 그 꼴을 허용하려면 규칙을 고친다. 깨진 입력이면 명령을 돌린다.
+- `GUARD_CMD` 는 명령 이름만 본다. `npm` 호출을 전부 지키지 않고는 `npm run deploy` 만 골라낼 수 없다.
+- `if` 에는 권한 규칙 하나만 들어간다. PowerShell 도구는 핸들러를 따로 둔다(`PowerShell(aws *)`). 가드의 해석은 셸 문법으로만 확인했다.
+- Claude Code 전용이다. Codex 에서 같은 일을 하는 법은 확인하지 않았다.
+
+---
+
+## 10. 치트시트
 
 | 항목 | 의미 |
 |---|---|
@@ -241,5 +266,6 @@ sh scripts/chatgpt-project-test.sh
 | `rank.sh` | bounded relevance retrieval |
 | `host-adapter-test.sh` | Claude/Codex distribution gate |
 | `chatgpt-project-test.sh` | ChatGPT Project distribution gate |
+| `docs/examples/command-guard.*` | PreToolUse 명령 가드 예시(§9) |
 
 설계 이유는 [CONCEPT.ko.md](CONCEPT.ko.md) 참조.

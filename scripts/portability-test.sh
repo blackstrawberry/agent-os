@@ -560,8 +560,9 @@ EOF
   cat > "$AOS/prompts/tasks/02_b.md" <<'EOF'
 ---
 type: task
-id: "02"
+id: '02'
 status: planned
+recurrence: ['01']
 summary: one line, issue #12 stays
 files:   # comma separated
 keywords:
@@ -582,7 +583,7 @@ EOF
               '"tags":"x, y"' '"area":"meta"' '"rc":"literal one literal two"' '"refs":1'; do
     case "$a" in *"$want"*) ;; *) r="$r 01:$want" ;; esac
   done
-  for want in '"files":""' '"kw":""' '"summary":"one line, issue #12 stays"' '"tags":"t"'; do
+  for want in '"files":""' '"kw":""' '"summary":"one line, issue #12 stays"' '"tags":"t"' '"rec":2'; do
     case "$b" in *"$want"*) ;; *) r="$r 02:$want" ;; esac
   done
   hit=$(sh "$root/$RANK" -f src/b.sh -n 3 2>/dev/null | grep -c '01_a\.md')

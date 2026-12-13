@@ -19,7 +19,7 @@ agent-os의 본체는 특정 모델이 아니라 `.agent-os/`다. 태스크·에
 
 | 호스트 | 진입점 | 지속 지침 | mutation capability |
 |---|---|---|---|
-| Claude Code | `.claude-plugin/`, `/agent-os:init`, `/agent-os:archive` | `CLAUDE.md` | 로컬 full mode |
+| Claude Code | `.claude-plugin/`, `/agent-os:init`, `/agent-os:archive`, `/agent-os:harvest` | `CLAUDE.md` | 로컬 full mode |
 | Codex | 설치된 Skill/plugin, `$agent-os` | `AGENTS.md` | Codex/local full mode |
 | ChatGPT Native | 현재 surface에서 설치 가능한 plugin/Skill | plugin/Skill | 실제 expose된 action + authorization에 따라 다름 |
 | ChatGPT Project compatibility | `chatgpt/agent-os-chatgpt.md` + Project instructions | Project 파일/지침 | 연결된 도구/action에 따라 다름; Project 자체는 shell runtime이 아님 |
@@ -153,6 +153,7 @@ bash /path/to/agent-os/scripts/init.sh --update /path/to/project
 | "방금 실수 기록" | `error-log` |
 | "agent-os 초기화/업데이트" | `agent-os-init` / Claude에서는 `/agent-os:init`; local capability 필요 |
 | "콜드 메모리 정리" | `agent-os-archive` / Claude에서는 `/agent-os:archive`; local capability 필요 |
+| "Claude 메모리의 교훈을 저장소로" | Claude 전용 `/agent-os:harvest`; 목록을 내고 사람이 고른다 |
 
 작업은 크기로 나눈다. trivial은 바로 처리, local은 과거 에러 확인, broad만 known-risks + prior task/ADR + error history를 먼저 읽는다.
 

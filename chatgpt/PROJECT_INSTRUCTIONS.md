@@ -1,4 +1,4 @@
-<!-- Generated for agent-os 0.10.0 from https://github.com/blackstrawberry/agent-os. Do not edit this generated copy. -->
+<!-- Generated for agent-os 0.11.0 from https://github.com/blackstrawberry/agent-os. Do not edit this generated copy. -->
 
 Use the uploaded `agent-os-chatgpt.md` as the operating workflow for this Project.
 

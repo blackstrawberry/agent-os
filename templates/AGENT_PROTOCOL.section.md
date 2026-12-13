@@ -21,8 +21,7 @@ sh .agent-os/scripts/rank.sh -q "<words>" -f "<paths you will touch>" -n 8
 ```
 Open the top 3 at most. **Never** grep the index for `"k":"error"` -- that loads every one.
 `-f` is the strongest signal: a doc naming a file you will touch matters with zero keyword
-hits. Ask in any language; `.agent-os/vocab.txt` expands the query. A search that should
-have hit but did not means a missing vocab line -- add it.
+hits. Ask in any language; `.agent-os/vocab.txt` expands the query.
 Incidents outrank plans by design; add `-k task` to find a design doc, not a trap.
 
 ### Recording (Why)

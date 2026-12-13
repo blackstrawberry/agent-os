@@ -18,6 +18,7 @@ agent-os-health.sh 789329170 12030
 bare-test.md 1212679583 7445
 bare-test.md 1528400793 7143
 bare-test.md 1705717974 4556
+bare-test.md 24162655 8543
 bare-test.md 348100994 6132
 bare-test.md 671303204 3933
 check-prompts.sh 2090917177 14982
@@ -39,6 +40,8 @@ portability-test.sh 154148988 16206
 portability-test.sh 1685228562 32712
 portability-test.sh 169802327 20564
 portability-test.sh 1795834176 24386
+portability-test.sh 2283005203 34258
+portability-test.sh 2810928915 34229
 portability-test.sh 3071261201 7326
 portability-test.sh 3087383516 8899
 portability-test.sh 3401801389 17969
@@ -66,12 +69,14 @@ reindex.sh 1630971720 12069
 reindex.sh 17707130 13333
 reindex.sh 2092203339 13305
 reindex.sh 261351363 14529
+reindex.sh 2698192406 19978
 reindex.sh 2966019964 12069
 reindex.sh 3125911306 6023
 reindex.sh 3348403133 11634
 reindex.sh 3933005766 12896
 reindex.sh 4048483874 13924
 reindex.sh 407506313 19656
+reindex.sh 4266057357 20035
 reindex.sh 488185423 11209
 reindex.sh 546513303 10325
 reindex.sh 698698779 3133

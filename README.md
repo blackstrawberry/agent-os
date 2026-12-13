@@ -19,7 +19,7 @@ On a big or old codebase, an AI agent's intent leaks: it assumes instead of veri
 
 | Host | Entry point | Persistent project guidance | Mutation capability |
 |---|---|---|---|
-| Claude Code | `.claude-plugin/`, `/agent-os:init`, `/agent-os:archive` | `CLAUDE.md` | full local mode |
+| Claude Code | `.claude-plugin/`, `/agent-os:init`, `/agent-os:archive`, `/agent-os:harvest` | `CLAUDE.md` | full local mode |
 | Codex | installed Skill/plugin, `$agent-os` | `AGENTS.md` | full local/Codex mode |
 | ChatGPT Native | installed plugin or Skill when the current surface exposes it | plugin/Skill | depends on the concrete exposed actions + authorization |
 | ChatGPT Project compatibility | `chatgpt/agent-os-chatgpt.md` + Project instructions | Project files/instructions | depends on connected tools/actions; Project mode alone is not a shell/runtime |
@@ -175,6 +175,7 @@ There is no required daily command. Talk normally; Skills or the Project compati
 | "log that mistake" | `error-log` |
 | "initialize/update agent-os" | `agent-os-init` / `/agent-os:init` in Claude; local-capability path only |
 | "clean up cold memory" | `agent-os-archive` / `/agent-os:archive` in Claude; local-capability path only |
+| "promote what Claude's memory learned here" | `/agent-os:harvest` in Claude only; lists, you pick |
 
 Work is sized, not marched through: trivial goes straight to the answer; local work needs prior-error checking; broad work reads known risks, prior tasks/ADRs and relevant error history before implementation.
 
@@ -195,7 +196,7 @@ agent-os/
 │   ├── task-scan/SKILL.md
 │   ├── error-check/SKILL.md
 │   └── error-log/SKILL.md
-├── commands/{init.md,archive.md}        # Claude compatibility adapters
+├── commands/{init,archive,harvest}.md   # Claude compatibility adapters
 ├── hooks/hooks.json                     # convention hook for plugin hosts
 ├── scripts/
 │   ├── build-chatgpt-project.sh

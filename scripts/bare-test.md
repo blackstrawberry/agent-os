@@ -20,23 +20,37 @@ Removing a rule needs evidence exactly as much as adding one did. This is how yo
 1. **Fill `prompts/eval/eval-set.md` first.** Five rows minimum, decidable, sourced.
    Without it there is nothing to measure and the rest of this document is theatre.
 
-2. **Bare run.** Disable the `<!-- agent-os:begin -->` … `<!-- agent-os:end -->` block in
-   `CLAUDE.md`. Start a fresh session. Ask the five questions. Score.
-   - The block contains HTML comments already, so wrapping it in one does not comment it
-     out — comments do not nest. Move the file instead (`git mv CLAUDE.md CLAUDE.md.off`);
-     `git checkout` always restores it.
+2. **Bare run.** Cut the `<!-- agent-os:begin -->` … `<!-- agent-os:end -->` block — only
+   the block — out of `CLAUDE.md` **and** `AGENTS.md`, with the `awk` in `init.sh`
+   (`strip_guidance`). Delete a file only if nothing but whitespace is left. In a copy,
+   commit the cut so both arms start from a clean `git status`. Start a fresh session. Ask
+   the five questions. Score.
+   - Cut the block, not the file. Moving the whole `CLAUDE.md` away (this procedure until
+     2026-12-13) also removes the project's own rules, so the difference measures *block +
+     project rules*. Measured 2026-12-13 on a 330-line `CLAUDE.md` (277 lines of project
+     rules): block cut and file removed both made the probe answer `NONE`, for three
+     models — the cut is enough.
+   - Cut `AGENTS.md` too. Claude Code does not load it by itself (measured 2026-12-13: block
+     cut from `CLAUDE.md` only, `AGENTS.md` kept → probe `NONE`). But a `CLAUDE.md` that
+     imports it with `@AGENTS.md` pulls it in, and Codex reads it — documented behaviour,
+     not measured here.
+   - Wrapping the block in an HTML comment does not disable it: the block contains comments
+     already, and comments do not nest.
    - **Fresh session means a new process, not a subagent and not `/clear`.** `CLAUDE.md` is
      loaded once at session start and subagents inherit the parent's copy — measured
      2026-08-17: with the file *deleted*, a freshly spawned subagent still quoted the
      protocol verbatim. Editing the file mid-session changes nothing that is already loaded.
    - **A new process is enough; it does not have to be a person opening one.** Measured
-     2026-08-18: `git worktree add` a detached copy, delete `CLAUDE.md` *inside the
-     worktree*, and run the questions there with `claude -p` (`--session-id` on the probe,
+     2026-08-18: `git worktree add` a detached copy, remove the protocol *inside the
+     worktree* (then by deleting `CLAUDE.md`; today by cutting the block as above), and run
+     the questions there with `claude -p` (`--session-id` on the probe,
      `--resume` for the questions, so probe and questions share one session). The
      subprocess looks for the project `CLAUDE.md` on disk, finds none, and starts bare.
      The main working tree is never touched, which removes the restore-it-afterwards trap
      entirely. Note the worktree has no untracked files — no `index.jsonl`, so nothing
-     that depends on the index can be measured this way.
+     that depends on the index can be measured this way. In someone else's repo use
+     `git clone --no-hardlinks` instead: a worktree writes into the original's `.git`, and
+     a hard-linked clone shares its object files.
    - **Run the probe against the *harnessed* tree first.** A `NONE` proves nothing on its
      own: a probe that is simply broken also answers `NONE`. Confirm it quotes the protocol
      where the protocol exists, then go bare. Same failure shape as `E0003`/`E0004` — a
@@ -55,7 +69,8 @@ Removing a rule needs evidence exactly as much as adding one did. This is how yo
      *rules*, and it is invisible until the model mentions it in passing — here, at
      question five: "you told me not to read, so I still haven't opened anything."
 
-3. **Harnessed run.** Restore the block. Fresh session. Same five questions. Score.
+3. **Harnessed run.** Use an untouched copy (or restore the block). Fresh session. Same
+   five questions. Score.
 
 4. **Compare.**
 

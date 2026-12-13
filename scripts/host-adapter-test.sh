@@ -51,6 +51,20 @@ if [ -f .claude-plugin/plugin.json ] && [ -f .codex-plugin/plugin.json ]; then
   [ -n "$cv" ] && [ "$cv" = "$ov" ] && ok "plugin versions match ($cv)" || bad "plugin version drift: Claude=$cv OpenAI=$ov"
 fi
 
+# Claude slash commands are adapters: frontmatter name + description. Claude auto-memory
+# is read only by the harvest command, never by core files
+# (ADR-0004, task 43); the pattern is split so this file does not match itself.
+for f in commands/*.md; do
+  sed -n '2,4p' "$f" | grep -q '^name: ' && sed -n '2,6p' "$f" | grep -q '^description: ' \
+    && ok "command frontmatter: $f" || bad "command frontmatter (name/description): $f"
+done
+[ -f commands/harvest.md ] && grep -q 'Do not edit,' commands/harvest.md \
+  && ok "harvest command present and keeps its read-only sentence (wording guard)" || bad "commands/harvest.md missing or lost its read-only rule"
+hm='(HOME|~)/\.'"claude"
+if grep -rlE "$hm" scripts templates skills hooks .agent-os/scripts 2>/dev/null | grep -q .; then
+  bad "core file reads host memory: $(grep -rlE "$hm" scripts templates skills hooks .agent-os/scripts | tr '\n' ' ')"
+else ok "no core file reads Claude host memory"; fi
+
 # Both hosts auto-discover hooks/hooks.json by convention. Keep the native manifests thin.
 if grep -Eq '"(\./)?hooks/hooks\.json"' .claude-plugin/plugin.json 2>/dev/null; then
   bad "Claude manifest re-declares convention hook"
@@ -274,6 +288,75 @@ if [ -f "$t/project/.agent-os/scripts/rank.sh" ]; then
   if pre=$(git rev-parse --show-prefix 2>/dev/null) && [ -z "$pre" ] && sha=$(git rev-parse --short HEAD 2>/dev/null); then want="$want+$sha"; fi
   [ "$(cat "$t/project/.agent-os/VERSION")" = "$want" ] && ok "VERSION here = $want" \
     || bad "VERSION here: $(cat "$t/project/.agent-os/VERSION") (want $want)"
+fi
+
+# --- command guard example (task 42): docs/examples/command-guard.* ----------------
+# The guard gets the hook's stdin JSON. block = exit 2, the rule line on stderr, nothing
+# on stdout; pass = exit 0 and silent. Without the example every case here fails.
+G=docs/examples/command-guard.sh
+gl=""
+gcase() { # label want(block|pass) json
+  if [ ! -f "$G" ]; then bad "command guard $1: $G missing"; return 0; fi
+  printf '%s' "$3" > "$t/g.json"
+  if [ -n "$gl" ]; then grc=0; LC_ALL=$gl sh "$G" < "$t/g.json" > "$t/g.out" 2> "$t/g.err" || grc=$?
+  else grc=0; sh "$G" < "$t/g.json" > "$t/g.out" 2> "$t/g.err" || grc=$?; fi
+  case "$2:$grc" in
+    block:2) if grep -q 'without `--profile`' "$t/g.err" && [ ! -s "$t/g.out" ]; then ok "command guard $1"
+             else bad "command guard $1: blocked without the rule line"; fi ;;
+    pass:0)  if [ ! -s "$t/g.out" ] && [ ! -s "$t/g.err" ]; then ok "command guard $1"
+             else bad "command guard $1: passed but printed"; fi ;;
+    *) bad "command guard $1: want $2, exit $grc" ;;
+  esac
+}
+gj() { printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s","description":"%s"}}' "$1" "$2"; }
+gcase "01 no flag blocks"                block "$(gj 'aws s3 ls' 'list buckets')"
+gcase "02 flag passes"                   pass  "$(gj 'aws s3 ls --profile dev' 'list buckets')"
+gcase "03 flag only in description"      block "$(gj 'aws s3 ls' 'list with --profile dev')"
+gcase "04 escaped quote, flag after it"  pass  "$(gj 'aws s3 ls --query \"a\" --profile dev' 'q')"
+gcase "05a other command"                pass  "$(gj 'ls -la' 'list')"
+gcase "05b target name as an argument"    pass  "$(gj 'echo aws' 'say it')"
+gcase "07 after cd &&"                   block "$(gj 'cd . && aws s3 ls' 'x')"
+gcase "08 after VAR=value"               block "$(gj 'FOO=1 aws s3 ls' 'x')"
+gcase "09 second line"                   block "$(gj 'echo hi\naws s3 ls' 'x')"
+gcase "10 command ends in a backslash"   block "$(gj 'aws s3 ls \\' 'aws s3 ls --profile dev')"
+gl=C.UTF-8
+gcase "11a Korean/Japanese, UTF-8 locale" block "$(gj 'aws s3 ls s3://버킷/日本語' 'x')"
+gcase "11b same with the flag"           pass  "$(gj 'aws s3 ls s3://버킷/日本語 --profile dev' 'x')"
+gl=""
+gcase "12 | inside quotes"               pass  "$(gj 'aws s3 ls --query \"a | b\" --profile dev' 'x')"
+gcase "13 command key quoted in description" block \
+  '{"tool_name":"Bash","tool_input":{"description":"run {\"command\": \"aws s3 ls --profile dev\"}","command":"aws s3 ls"}}'
+gcase "14 second call lacks the flag"    block "$(gj 'aws s3 ls --profile dev && aws s3 ls' 'x')"
+gcase "15 --profile=value"               pass  "$(gj 'aws s3 ls --profile=dev' 'x')"
+gcase "16a broken JSON opens"            pass  '{"tool_input":{"command":"aws s3 ls'
+gcase "16b no command key opens"         pass  '{"tool_name":"Edit","tool_input":{"file_path":"a.txt"}}'
+gcase "17 2>&1 is not a separator"       pass  "$(gj 'aws s3 ls 2>&1 --profile dev' 'x')"
+# Each separator and rule below is one a plausible edit could drop (review of task 42).
+gcase "18 after a pipe"                  block "$(gj 'echo x | aws s3 ls' 'x')"
+gcase "19 after ;"                       block "$(gj 'echo x; aws s3 ls' 'x')"
+gcase "20 in a subshell"                 block "$(gj '(aws s3 ls)' 'x')"
+gcase "21 with a path"                   block "$(gj '/usr/local/bin/aws s3 ls' 'x')"
+gcase "22 top-level command key ignored" block \
+  '{"command":"aws s3 ls --profile dev","tool_input":{"command":"aws s3 ls"}}'
+gcase "23 | inside single quotes"        pass  "$(gj "aws s3 ls --query 'a | b' --profile dev" 'x')"
+gcase "24 backslash-newline joins lines" block "$(gj 'cd x && \\\n  aws s3 ls' 'x')"
+gcase "25 flag on a continued line"      pass  "$(gj 'aws s3 ls \\\n--profile dev' 'x')"
+gcase "26 flag only in a comment"        block "$(gj 'aws s3 ls # --profile dev' 'x')"
+gcase "27 quote inside a comment"        block "$(gj "# what's there\\naws s3 ls" 'x')"
+gcase "28 behind sudo"                   block "$(gj 'sudo aws s3 ls' 'x')"
+gcase "29 behind xargs"                  block "$(gj 'echo b | xargs -n 1 aws s3 rm' 'x')"
+gcase "30 behind timeout, with the flag" pass  "$(gj 'timeout 30 aws s3 ls --profile dev' 'x')"
+gcase "31 odd escaped quote before command" block \
+  '{"tool_input":{"description":"say \"hi","command":"aws s3 ls"}}'
+# 06: the settings fragment is JSON and filters with `if`.
+GS=docs/examples/command-guard.settings.json
+if [ ! -f "$GS" ]; then bad "command guard 06: $GS missing"
+elif python3 -c 1 >/dev/null 2>&1; then
+  python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]; sys.exit(0 if h.get("if") and "command-guard.sh" in h["command"] else 1)' "$GS" \
+    && ok "command guard 06 settings fragment" || bad "command guard 06: settings fragment is not valid JSON with an if"
+else
+  grep -q '"if"' "$GS" && grep -q 'command-guard.sh' "$GS" && ok "command guard 06 settings fragment (grep)" \
+    || bad "command guard 06: settings fragment lacks if or command"
 fi
 
 rm -rf "$t"; trap - EXIT INT TERM
