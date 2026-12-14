@@ -211,8 +211,11 @@ case "$d" in
 esac
 
 # --- 5. the two script copies have not drifted (E0001) --------------------
+# SHIPPED = the .sh files init.sh installs under .agent-os/scripts. Section 8 checks it
+# against init.sh, so a script added there cannot be left out of either section.
+SHIPPED="reindex.sh check-prompts.sh rank.sh tags-gap.sh agent-os-compact.sh agent-os-health.sh portability-test.sh next-id.sh"
 if [ -d scripts ] && [ -d "$AOS/scripts" ]; then
-  for n in reindex.sh check-prompts.sh rank.sh tags-gap.sh agent-os-compact.sh agent-os-health.sh portability-test.sh next-id.sh; do
+  for n in $SHIPPED; do
     [ -f "scripts/$n" ] || continue
     if cmp -s "scripts/$n" "$AOS/scripts/$n"; then
       report ok "2-copy sync: $n"
@@ -581,14 +584,14 @@ EOF
   r=""
   for want in '"files":"src/a.sh, src/b.sh"' '"summary":"folded one two"' '"kw":"alpha, beta, [^/]+ gamma"' \
               '"tags":"x, y"' '"area":"meta"' '"rc":"literal one literal two"' '"refs":1'; do
-    case "$a" in *"$want"*) ;; *) r="$r 01:$want" ;; esac
+    case "$a" in (*"$want"*) ;; (*) r="$r 01:$want" ;; esac
   done
   for want in '"files":""' '"kw":""' '"summary":"one line, issue #12 stays"' '"tags":"t"' '"rec":2'; do
-    case "$b" in *"$want"*) ;; *) r="$r 02:$want" ;; esac
+    case "$b" in (*"$want"*) ;; (*) r="$r 02:$want" ;; esac
   done
   hit=$(sh "$root/$RANK" -f src/b.sh -n 3 2>/dev/null | grep -c '01_a\.md')
   TG="$root/$AOS/scripts/tags-gap.sh"; [ -f "$TG" ] || TG="$root/scripts/tags-gap.sh"
-  case "$(sh "$TG" 2>/dev/null | head -1)" in *"EMPTY 0 "*) ;; *) r="$r tags-gap" ;; esac
+  case "$(sh "$TG" 2>/dev/null | head -1)" in (*"EMPTY 0 "*) ;; (*) r="$r tags-gap" ;; esac
   printf '%s|%s|%s|%s' "${r:-ok}" "$l1" "$l2" "$hit"
 )
 rm -rf "$t"
@@ -645,10 +648,36 @@ done
 #
 # A script that FAILS this case runs for real, and reindex.sh writes by default, so
 # each one is started from an empty directory.
+#
+# For the same reason only agent-os's own scripts are started. A project keeps scripts
+# of its own in both directories, and until 0.11.0 this loop ran them with --bogus (an
+# install-owned .agent-os/scripts/*.sh was reported as a FAIL; a top-level scripts/*.sh
+# would simply have been executed). Both globs still run in full in the plugin source
+# -- the tree that holds this file under scripts/ -- where every script is the plugin's
+# own. Anywhere else the top-level scripts/ is not touched and only SHIPPED names are
+# started under .agent-os/scripts.
+src=0; [ -f "$root/scripts/portability-test.sh" ] && [ -f "$root/scripts/init.sh" ] && src=1
+if [ "$src" = 1 ]; then
+  miss=""
+  for n in $(awk '/^update_scripts\(\)/ { p = 1 } p && /for f in/ { q = 1 }
+      q { s = $0; sub(/.*for f in/, "", s); sub(/; *do.*/, "", s); gsub(/\\/, "", s); printf "%s ", s }
+      q && /; *do/ { exit }' "$root/scripts/init.sh"); do
+    case "$n" in (*.sh) case " $SHIPPED " in (*" $n "*) ;; (*) miss="$miss $n" ;; esac ;; esac
+  done
+  [ -z "$miss" ] && report ok "SHIPPED names every script init.sh installs" \
+                 || report FAIL "SHIPPED names every script init.sh installs" "all of update_scripts" "missing:$miss"
+fi
 bt=$(mktemp -d) || exit 2
 for d in "$AOS/scripts" scripts; do
+  [ "$d" = scripts ] && [ "$src" = 0 ] && continue
   for s in "$root/$d"/*.sh; do
     [ -f "$s" ] || continue
+    if [ "$src" = 0 ]; then
+      case " $SHIPPED " in (*" ${s##*/} "*) ;; (*)
+        [ "$VERBOSE" = 1 ] && printf '  skip  %s (not shipped by agent-os; not started)\n' "$d/${s##*/}"
+        continue ;;
+      esac
+    fi
     case "${s##*/}" in
       portability-test.sh) continue ;;  # ponytail: would recurse into itself; its guard is the first thing it runs
       agent-os-notify.sh) continue ;;   # hook entry point: the host owns its argv and a non-zero exit blocks the session

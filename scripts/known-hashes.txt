@@ -39,8 +39,10 @@ portability-test.sh 1508468833 19551
 portability-test.sh 154148988 16206
 portability-test.sh 1685228562 32712
 portability-test.sh 169802327 20564
+portability-test.sh 1719247407 35950
 portability-test.sh 1795834176 24386
 portability-test.sh 2283005203 34258
+portability-test.sh 2616367110 34264
 portability-test.sh 2810928915 34229
 portability-test.sh 3071261201 7326
 portability-test.sh 3087383516 8899

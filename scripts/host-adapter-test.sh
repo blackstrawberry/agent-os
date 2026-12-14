@@ -132,6 +132,7 @@ assert sys.argv[1] in h["additionalContext"]
     out=$(nfy "$p" "$p")
     says "$out" "reindex.sh" && ok "notify: no index -> reindex" || bad "notify missed a missing index: $out"
     mv "$nt/idx" "$p/$i"
+    sleep 1  # bash 3.2 (macOS sh) -nt compares whole seconds
     cp "$p/.agent-os/prompts/tasks/_TEMPLATE.md" "$p/.agent-os/prompts/tasks/01_new.md"
     touch "$p/.agent-os/prompts/tasks/01_new.md"
     out=$(nfy "$p" "$p")
@@ -150,8 +151,8 @@ assert sys.argv[1] in h["additionalContext"]
     # the mtime, a delete leaves no file, a copied-in doc can carry an old mtime. Each is
     # checked with a committed index (clone c) and without git (n).
     c="$nt/c"; T=.agent-os/prompts/tasks
-    sed 's/^id: .*/id: "02"/' "$c/$T/_TEMPLATE.md" > "$c/$T/02_a.md"; cp "$c/$T/02_a.md" "$c/$T/03_b.md"
-    sed -i 's/^id: .*/id: "03"/' "$c/$T/03_b.md" || true
+    sed 's/^id: .*/id: "02"/' "$c/$T/_TEMPLATE.md" > "$c/$T/02_a.md"
+    sed 's/^id: .*/id: "03"/' "$c/$T/_TEMPLATE.md" > "$c/$T/03_b.md"
     (cd "$c" && sh .agent-os/scripts/reindex.sh && git add -A && git commit -qm docs) >/dev/null 2>&1 || true
     mkdir -p "$nt/n2" && cp -r "$c/.agent-os" "$nt/n2/"
     for w in move delete oldadd; do
@@ -358,6 +359,32 @@ else
   grep -q '"if"' "$GS" && grep -q 'command-guard.sh' "$GS" && ok "command guard 06 settings fragment (grep)" \
     || bad "command guard 06: settings fragment lacks if or command"
 fi
+
+# portability-test at an install judges -- and RUNS -- only what agent-os ships. A script
+# that fails its unknown-option case runs for real, so a project's own scripts under
+# .agent-os/scripts or a top-level scripts/ must never be started by the suite.
+ow="$t/own"
+if mkdir -p "$ow" && (cd "$ow" && git init -q) && sh scripts/init.sh --no-eval "$ow" >/dev/null 2>&1; then
+  mkdir -p "$ow/scripts"
+  for f in "$ow/.agent-os/scripts/own.sh" "$ow/scripts/deploy.sh"; do
+    printf '#!/bin/sh\necho ran >> "%s/ran"\n' "$ow" > "$f"
+  done
+  out=$(cd "$ow" && sh .agent-os/scripts/portability-test.sh 2>&1) || true
+  if [ -f "$ow/ran" ]; then
+    bad "portability-test ran $(wc -l < "$ow/ran" | tr -d ' ') project-owned script(s) at an install"
+  elif printf '%s' "$out" | grep -q 'FAIL.*\(own\|deploy\)\.sh'; then
+    bad "portability-test judged a project-owned script: $(printf '%s' "$out" | grep 'FAIL.*\(own\|deploy\)\.sh' | head -1)"
+  else
+    ok "portability-test leaves project-owned scripts alone"
+  fi
+else
+  bad "own-script fixture: could not build an install"
+fi
+
+# BSD sed (macOS) has no bare -i: GNU reads the next word as the script, BSD as a backup
+# suffix. The suites ran green on Windows and Linux while this one died on a Mac.
+si=$(grep -n 'sed [-]i' scripts/*.sh scripts/pre-commit docs/examples/*.sh 2>/dev/null | head -3)
+[ -z "$si" ] && ok "no in-place sed in shipped or test scripts" || bad "sed in-place is not portable to BSD sed: $si"
 
 rm -rf "$t"; trap - EXIT INT TERM
 
