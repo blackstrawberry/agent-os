@@ -16,8 +16,6 @@ pin: false              # true = never auto-archive (load-bearing / permanently 
 files: []               # related file paths. The strongest signal error-check has -- fill it
 recurrence: 1           # HOW MANY TIMES THIS HAS BITTEN, counting the first one. 1 = happened once.
                         # Not "how many repeats" -- do not write 0. Bump it on every recurrence.
-                        # Alternative form, where the value carries more than a count: list the
-                        # earlier error ids this one repeats, e.g. ["12", "14"].
 last_seen: ""           # YYYY-MM-DD of the MOST RECENT occurrence. Set it on every recurrence.
                         # `date` stays the first occurrence; ranking and archival read last_seen first,
                         # so a trap that bit again last week does not look a year stale.

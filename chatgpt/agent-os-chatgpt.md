@@ -1,7 +1,7 @@
 # agent-os — ChatGPT Project compatibility bundle
 
 > Generated file. Do not edit this copy by hand.
-> Version: 0.11.1
+> Version: 0.11.2
 > Public source: https://github.com/blackstrawberry/agent-os
 > Compatibility profile: `templates/chatgpt/profile.txt`
 

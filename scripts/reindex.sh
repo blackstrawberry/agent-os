@@ -8,8 +8,7 @@
 #   k id status cat area tags date refs pin   -- routing and eviction
 #   date   last_seen, else date, else updated, else created  -- the LAST touch, not the first
 #   sev    normalized severity, "" on tasks   -- low | medium | high | critical
-#   rec    occurrence count, always >= 1      -- from `recurrence` (count or list form)
-#   recof  prior error ids, "" when unused    -- the list form of `recurrence`
+#   rec    occurrence count, always >= 1      -- from `recurrence`, a count
 #   files  related paths, comma joined        -- path matching
 #   kw     `keywords`, second search key      -- separate from tags
 #   rc     `root_cause`                       -- first-pass recurrence matching
@@ -123,7 +122,9 @@ function uncomment(v,   i, c, q, L) {
   # or a block-list item: in prose (summary, root_cause) "issue #12" is content.
   if (index(v, "#") == 0) return v
   if (v ~ /^#/) return ""
-  L = length(v); q = 0
+  # A value that opens with a quote starts inside it. Without this the state ran
+  # inverted: the comment after "12" stayed, and a # inside the quotes was cut.
+  L = length(v); q = (substr(v, 1, 1) == "\"")
   for (i = 2; i <= L; i++) {
     c = substr(v, i, 1)
     if (c == "\"") q = !q
@@ -148,7 +149,7 @@ function unq(s,   a) {
   return s
 }
 
-function get(name,   i, v, n, L, j, t, out, lst, br) {
+function get(name,   i, v, n, L, j, t, out, lst) {
   # The value of the first frontmatter key `name`. A one-line value gets one layer of
   # [ ] and " " peeled off, in the order the v1 sed chain applied them -- unchanged.
   # Values spanning lines used to be cut to their first line: a block list became "",
@@ -189,15 +190,15 @@ function get(name,   i, v, n, L, j, t, out, lst, br) {
           for (j = 1; j <= n; j++) v = v " " L[j]
         }
       }
-      br = (v ~ /^\[/)
       sub(/^\[/, "", v)
       sub(/\]$/, "", v)
       sub(/^"/, "", v)
       sub(/"$/, "", v)
       # A YAML single-quoted scalar (id: SQ 67 SQ) was indexed with its quotes and could
-      # not be found by id (hibiki tasks/67, 2026-12). Scalars only: a [ ] list keeps its
-      # quotes as before -- peeling a one-item list turned recurrence [SQ 12 SQ] into 12.
-      if (!br && v ~ ("^" SQ "[^" SQ "]*" SQ "$")) v = substr(v, 2, length(v) - 2)
+      # not be found by id (hibiki tasks/67, 2026-12). One outer pair, as with " above,
+      # so a one-item list loses its quotes too: tags: [SQ t SQ] is t. `recurrence` does
+      # not come through here -- reccount() reads its raw line (task 47).
+      if (v ~ ("^" SQ "[^" SQ "]*" SQ "$")) v = substr(v, 2, length(v) - 2)
       return v
     }
   }
@@ -217,23 +218,25 @@ function sevnorm(v) {
   return v
 }
 
-function reccount(v,   n, a) {
+function reccount(   i, v) {
   # `rec` means "how many times this has bitten", never below 1 -- it happened at
-  # least once or the document would not exist.
-  #
-  # The installs do not agree on what `recurrence` counts, so this normalizes:
-  #   absent / empty        -> 1
-  #   0                     -> 1   (one install writes 0 for "never came back";
-  #                                 taken literally that would rank a quiet error
-  #                                 BELOW neutral, since rec_w = 1 + 0.5*(rec-1))
-  #   N                     -> N   (some count occurrences, some count repeats. Both
-  #                                 rise with severity, which is all ranking needs;
-  #                                 reinterpreting either one would be guessing.)
-  #   list of K prior ids   -> K+1 (this occurrence plus the ones it repeats)
-  if (v == "") return 1
-  if (v ~ /^[0-9]+$/) return (v + 0 < 1) ? 1 : v + 0
-  n = split(v, a, ",")
-  return n + 1
+  # least once or the document would not exist. `recurrence` is a count and nothing
+  # else: its list form (earlier error ids) was retired in task 47 -- one trap, one
+  # document. The raw line is read, not get(): get() peels [ ] and quotes, and ["12"]
+  # peeled is 12 -- one earlier error indexed as twelve occurrences (task 46).
+  #   N, "N", SQ N SQ, N # comment       -> N
+  #   absent, empty, 0, anything else    -> 1   (check-prompts flags anything else)
+  # 0 -> 1: one install writes 0 for "never came back". Taken literally that would rank
+  # a quiet error BELOW neutral, since rec_w = 1 + 0.5*(rec-1). Counts of occurrences
+  # and counts of repeats are left as written: both rise with severity, which is all
+  # ranking needs, and reinterpreting either one would be guessing.
+  for (i = 1; i <= nfm; i++) if (fm[i] ~ /^recurrence:/) {
+    v = fm[i]; sub(/^recurrence:[ \t]*/, "", v)
+    sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
+    v = unq(v)
+    return (v ~ /^[0-9]+$/ && v + 0 >= 1) ? v + 0 : 1
+  }
+  return 1
 }
 
 function unqlist(v) {
@@ -245,15 +248,6 @@ function unqlist(v) {
   # rewritten; an item that genuinely contains `", "` is the one case this flattens.
   gsub(/"[ 	]*,[ 	]*"/, ", ", v)
   return v
-}
-
-function recchain(v,   out) {
-  # The list form only. Quotes and spaces are stripped so task 04 can consume it
-  # directly; the unmodified value stays in the .md.
-  if (v == "" || v ~ /^[0-9]+$/) return ""
-  out = v
-  gsub(/["[:space:]]/, "", out)
-  return out
 }
 
 function wcount(s, pat,   n, P, L, pos, off, b, a) {
@@ -276,7 +270,7 @@ function wcount(s, pat,   n, P, L, pos, off, b, a) {
 }
 
 function emit(path, kind,   id, status, summary, area, tags, cat, pin, d, refs, pool,
-                           sev, recraw, rec, recof, files, kw, rc) {
+                           sev, rec, files, kw, rc) {
   read_fm(path)
   # No type: in the frontmatter means this is not a prompt document -- a directory
   # README, a scratch note, anything someone dropped in the folder. Indexing it
@@ -300,9 +294,7 @@ function emit(path, kind,   id, status, summary, area, tags, cat, pin, d, refs, 
   # none is invented. `last_seen` was considered and dropped: zero documents across
   # all installs carry it, and `date` above already resolves to the last touch.
   sev    = sevnorm(get("severity"))       # normalized; "" on tasks
-  recraw = get("recurrence")
-  rec    = reccount(recraw)               # occurrences, always >= 1
-  recof  = recchain(recraw)               # prior error ids when the list form is used
+  rec    = reccount()                     # occurrences, always >= 1
   files  = unqlist(get("files"))                   # path matching -- the strongest single signal
   kw     = unqlist(get("keywords"))                # second search key, separate from tags
   rc     = get("root_cause")              # first-pass key for recurrence matching
@@ -318,9 +310,9 @@ function emit(path, kind,   id, status, summary, area, tags, cat, pin, d, refs, 
   # greedy sed patterns that take the LAST match of a key, so anything placed after
   # summary or path could be shadowed by prose; inserting before summary adds no
   # exposure that summary did not already have.
-  printf "{\"k\":\"%s\",\"id\":\"%s\",\"status\":\"%s\",\"cat\":\"%s\",\"area\":\"%s\",\"tags\":\"%s\",\"date\":\"%s\",\"refs\":%d,\"pin\":%s,\"sev\":\"%s\",\"rec\":%d,\"recof\":\"%s\",\"files\":\"%s\",\"kw\":\"%s\",\"rc\":\"%s\",\"cby\":\"%s\",\"summary\":\"%s\",\"path\":\"%s\"}\n", \
+  printf "{\"k\":\"%s\",\"id\":\"%s\",\"status\":\"%s\",\"cat\":\"%s\",\"area\":\"%s\",\"tags\":\"%s\",\"date\":\"%s\",\"refs\":%d,\"pin\":%s,\"sev\":\"%s\",\"rec\":%d,\"files\":\"%s\",\"kw\":\"%s\",\"rc\":\"%s\",\"cby\":\"%s\",\"summary\":\"%s\",\"path\":\"%s\"}\n", \
     esc(kind), esc(id), esc(status), esc(cat), esc(area), esc(tags), esc(d), \
-    refs, pin, esc(sev), rec, esc(recof), esc(files), esc(kw), esc(rc), esc(cby), \
+    refs, pin, esc(sev), rec, esc(files), esc(kw), esc(rc), esc(cby), \
     esc(summary), esc(path)
 }
 

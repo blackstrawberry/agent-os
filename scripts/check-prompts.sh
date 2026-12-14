@@ -124,6 +124,22 @@ function checkdate(path, field,   v) {
   if (v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return
   bad(path, field " is not a bare YYYY-MM-DD date: " q(v))
 }
+function checkcount(path, field,   i, j, v, c) {
+  # A count, never a list. The list form of recurrence (earlier error ids) was retired
+  # in task 47, and reindex.sh reads anything but a bare number as 1 -- a list copied
+  # from an old template would lose its weight without a word.
+  i = 1; while (i <= nfm && fm[i] !~ ("^" field ":")) i++
+  if (i > nfm) return
+  v = fm[i]; sub("^" field ":[ \t]*", "", v); sub(/^#.*/, "", v); sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
+  if (v == "") {   # a list or a value on a later line, past blank and comment lines
+    j = i + 1; while (j <= nfm && fm[j] ~ /^[ \t]*(#.*)?$/) j++
+    if (j <= nfm && fm[j] ~ /^([ \t]+[^ \t#]|-|\[)/) v = fm[j]
+  }
+  c = substr(v, 1, 1)
+  if (length(v) > 1 && (c == "\"" || c == SQ) && substr(v, length(v), 1) == c) v = substr(v, 2, length(v) - 2)
+  if (v == "" || v ~ /^[0-9]+$/) return
+  bad(path, field " is not a count: " q(v) " -- write how many times this has bitten. Same root cause as an earlier error? Bump that doc instead of listing it")
+}
 function checkplaceholder(path,   v) {
   v = unquote(get("title"))
   if (v == "short-kebab-slug") bad(path, "title is still the template placeholder")
@@ -160,6 +176,7 @@ $0 != "" {
   if (kind == "error") {
     checkenum(path, "severity", "low medium high critical")
     checkenum(path, "category", catlist)
+    checkcount(path, "recurrence")
   }
   checkdate(path, "date"); checkdate(path, "created"); checkdate(path, "updated"); checkdate(path, "last_seen")
   checkplaceholder(path)
@@ -167,7 +184,7 @@ $0 != "" {
   if (report && kind == "task" && path !~ /\/completed\// && unquote(get("status")) == "completed")
     printf "WARN  %s : status is completed but the doc is still in tasks/ -- move it to tasks/completed/\n", path
 }
-BEGIN { nk = split(keys, K, " ") }
+BEGIN { nk = split(keys, K, " "); SQ = sprintf("%c", 39) }
 END { exit fail }
 '
 

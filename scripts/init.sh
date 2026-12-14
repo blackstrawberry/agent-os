@@ -114,6 +114,21 @@ update_templates() {
     'keywords: []            # extra search keys, weight 3 like tags' \
     'files:                  # source paths this task touched -- what rank.sh -f matches on'
   insert_lessons "$AOS/prompts/tasks/_TEMPLATE.md"
+  # The list form of `recurrence` was retired (task 47). Drop the two lines that offered
+  # it from an installed error template -- only where both are there word for word.
+  t="$AOS/prompts/errors/_TEMPLATE.md"
+  if [ -f "$t" ] && grep -q 'Alternative form, where the value carries more than a count' "$t"; then
+    awk -v a='                        # Alternative form, where the value carries more than a count: list the' \
+        -v b='                        # earlier error ids this one repeats, e.g. ["12", "14"].' '
+      { x = $0; sub(/\r$/, "", x) }
+      held != "" { if (x == b) { held = ""; next } print held; held = "" }
+      x == a { held = $0; next }
+      { print }
+      END { if (held != "") print held }
+    ' "$t" > "$t.aos-new"
+    if cmp -s "$t" "$t.aos-new"; then rm -f "$t.aos-new"
+    else mv "$t.aos-new" "$t"; echo "UPDATE $t (retired recurrence list form removed)"; fi
+  fi
 }
 
 # The closing rule points at `## Lessons` (field survey 2026-12, R8): add the section to
@@ -182,25 +197,32 @@ update_guidance() {
   fi
 
   prev="$f.aos-prevblock"
+  cur="$f.aos-block.$$"
   incoming="$f.aos-incoming.$$"
   before="$f.aos-outside-before.$$"
   after="$f.aos-outside-after.$$"
   new="$f.aos-new"
 
-  awk '/<!-- agent-os:begin -->/{p=1;next} /<!-- agent-os:end -->/{p=0} p{print}' "$f" > "$prev"
+  awk '/<!-- agent-os:begin -->/{p=1;next} /<!-- agent-os:end -->/{p=0} p{print}' "$f" > "$cur"
   awk '/<!-- agent-os:begin -->/{p=1;next} /<!-- agent-os:end -->/{p=0} p{print}' "$PROTO" > "$incoming"
   strip_guidance "$f" > "$before"
 
-  if cmp -s "$prev" "$incoming"; then
-    rm -f "$prev"
+  if cmp -s "$cur" "$incoming"; then
+    :
   elif git ls-files --error-unmatch "$f" >/dev/null 2>&1 && git diff --quiet -- "$f" 2>/dev/null; then
-    rm -f "$prev"
     echo "NOTE   the replaced $f block differed; the old text is recoverable from git."
   else
+    # Never over an earlier backup: the block was written straight to $prev, so the next
+    # update replaced it and one that found the block current deleted it. An install lost
+    # an edited block that way (task 47). Take the first name that is free or already
+    # holds this block.
+    pn=1
+    while [ -e "$prev" ] && ! cmp -s "$cur" "$prev"; do pn=$((pn + 1)); prev="$f.aos-prevblock.$pn"; done
     echo "NOTE   the replaced $f block differed and is not committed clean."
-    echo "       Saved the old block as $prev."
+    if [ -e "$prev" ]; then echo "       The old block is already saved as $prev."
+    else cp "$cur" "$prev"; echo "       Saved the old block as $prev."; fi
   fi
-  rm -f "$incoming"
+  rm -f "$cur" "$incoming"
 
   awk -v tpl="$PROTO" '
     /<!-- agent-os:begin -->/ { while ((getline l < tpl) > 0) print l; close(tpl); skip = 1; next }
@@ -256,6 +278,19 @@ if [ "$UPDATE" -eq 1 ]; then
       echo "WARN   the refreshed linter reports $lf failing doc(s) in this project."
       echo "       Fix the frontmatter, or restore the old linter from git and upgrade later."
     fi
+  fi
+  # A release can change what the index holds (task 47 dropped recof). Rebuild it here, so
+  # the change is part of the update and not of the project's next commit. Only at the git
+  # top level: reindex.sh works there, and an install in a subdirectory would rebuild the
+  # parent's index instead of its own.
+  ix="$AOS/prompts/index.jsonl"
+  top=$(cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && pwd -P)
+  if [ -f "$ix" ] && [ -f "$AOS/scripts/reindex.sh" ] && [ "$top" = "$(pwd -P)" ] && cp "$ix" "$ix.aos-old"; then
+    if ! sh "$AOS/scripts/reindex.sh" >/dev/null 2>&1; then
+      mv -f "$ix.aos-old" "$ix"; echo "WARN   $AOS/scripts/reindex.sh failed; $ix left as it was"
+    elif cmp -s "$ix" "$ix.aos-old"; then echo "SAME   $ix"
+    else echo "UPDATE $ix (rebuilt)"; fi
+    rm -f "$ix.aos-old"
   fi
   if [ -n "$AOS_VERSION" ]; then
     printf '%s\n' "$AOS_VERSION" > "$AOS/VERSION"

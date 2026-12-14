@@ -13,8 +13,9 @@ desktop.ini
 .agent-os-release-tmp/
 
 # saved by init.sh --update when the replaced block differed -- review, then delete
-CLAUDE.md.aos-prevblock
+*.aos-prevblock*
 # init.sh --update scratch
 *.aos-new
 # init.sh --update scratch
 *.aos-incoming.*
+*.aos-block.*

@@ -1,6 +1,6 @@
 {
   "name": "agent-os",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "A host-independent project memory and operating protocol for legacy or high-ambiguity codebases. Uses structured task, error, decision and source-of-truth docs plus relevance ranking, recurrence escalation and bounded-memory maintenance. Ships shared Skills for Codex and eligible ChatGPT Skill surfaces, plus a generated ChatGPT Project compatibility bundle for non-native fallback.",
   "author": {
     "name": "kimjonghan",

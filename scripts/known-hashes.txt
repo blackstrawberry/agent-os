@@ -31,6 +31,7 @@ check-prompts.sh 3251305172 1173
 check-prompts.sh 3263305002 13115
 check-prompts.sh 3557742810 7008
 check-prompts.sh 3918202575 8399
+check-prompts.sh 621303986 16072
 check-prompts.sh 772984118 7684
 check-prompts.sh 939951380 2130
 check-prompts.sh 952668043 7448
@@ -41,7 +42,9 @@ portability-test.sh 1685228562 32712
 portability-test.sh 169802327 20564
 portability-test.sh 1719247407 35950
 portability-test.sh 1795834176 24386
+portability-test.sh 1848057448 38368
 portability-test.sh 2283005203 34258
+portability-test.sh 2503299701 37672
 portability-test.sh 2616367110 34264
 portability-test.sh 2810928915 34229
 portability-test.sh 3071261201 7326
@@ -70,11 +73,13 @@ reindex.sh 1038188433 6825
 reindex.sh 1630971720 12069
 reindex.sh 17707130 13333
 reindex.sh 2092203339 13305
+reindex.sh 2421149886 21221
 reindex.sh 261351363 14529
 reindex.sh 2698192406 19978
 reindex.sh 2966019964 12069
 reindex.sh 3125911306 6023
 reindex.sh 3348403133 11634
+reindex.sh 3434210115 19920
 reindex.sh 3933005766 12896
 reindex.sh 4048483874 13924
 reindex.sh 407506313 19656

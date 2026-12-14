@@ -560,18 +560,19 @@ title: plain start
   continues
 ---
 EOF
+  # tags below is a one-item single-quoted list on purpose: the quotes come off as
+  # double ones do. Task 46 removed the exception that kept them.
   cat > "$AOS/prompts/tasks/02_b.md" <<'EOF'
 ---
 type: task
 id: '02'
 status: planned
-recurrence: ['01']
 summary: one line, issue #12 stays
 files:   # comma separated
 keywords:
 related_tasks:
   - "01"
-tags: [t]
+tags: ['t']
 ---
 EOF
   i="$AOS/prompts/index.jsonl"
@@ -586,7 +587,7 @@ EOF
               '"tags":"x, y"' '"area":"meta"' '"rc":"literal one literal two"' '"refs":1'; do
     case "$a" in (*"$want"*) ;; (*) r="$r 01:$want" ;; esac
   done
-  for want in '"files":""' '"kw":""' '"summary":"one line, issue #12 stays"' '"tags":"t"' '"rec":2'; do
+  for want in '"files":""' '"kw":""' '"summary":"one line, issue #12 stays"' '"tags":"t"'; do
     case "$b" in (*"$want"*) ;; (*) r="$r 02:$want" ;; esac
   done
   hit=$(sh "$root/$RANK" -f src/b.sh -n 3 2>/dev/null | grep -c '01_a\.md')
@@ -597,6 +598,49 @@ EOF
 rm -rf "$t"
 [ "$got" = "ok|1|0|1" ] && report ok "multi-line frontmatter reaches the index, refs, health, rank -f, tags-gap" \
   || report FAIL "multi-line frontmatter reaches the index, refs, health, rank -f, tags-gap" "ok|1|0|1 (fields|lost before|lost after|rank hit)" "${got:-setup failed}"
+
+# --- 6d. recurrence is a count; a list is not ---------------------------------
+# The list form (earlier error ids, `recurrence: ["12"]`) was retired in task 47. It had
+# been misread both ways: get() peels [ ] and quotes, so ["12"] reached the count as 12
+# -- twelve occurrences for one earlier error -- and the template line with its comment
+# still on it was a three-item list, rec 3 for an error that happened once (task 46).
+# The count is now read from the raw line: a bare number, quotes and a trailing comment
+# allowed. Anything else is 1, and check-prompts flags it so it does not pass unseen.
+# `"rec":N,"files"` also proves that the retired recof field left the line.
+t=$(mktemp -d) || exit 2
+mkdir -p "$t/$AOS/prompts/errors"
+r=""; n=0; want_flag=""
+while IFS='|' read -r val want lint; do
+  n=$((n + 1)); f="$AOS/prompts/errors/E$((1000 + n))_r.md"
+  printf -- '---\ntype: error\nid: E%s\nrecurrence: %b\nsummary: s\n---\n' "$((1000 + n))" "$val" > "$t/$f"
+  case "$(cd "$t" && sh "$RX" --emit "$f" error)" in (*"$want"*) ;; (*) r="$r <$val>" ;; esac
+  [ "$lint" = flag ] && want_flag="$want_flag E$((1000 + n))"
+done <<'EOF'
+["12"]|"rec":1,"files"|flag
+[12]|"rec":1,"files"|flag
+['12']|"rec":1,"files"|flag
+['12', '14']|"rec":1,"files"|flag
+["12",]|"rec":1,"files"|flag
+["12"]   # the earlier one|"rec":1,"files"|flag
+\n  - "12"|"rec":1,"files"|flag
+\n  [12]|"rec":1,"files"|flag
+12|"rec":12,"files"|ok
+1   # times this has bitten, counting the first|"rec":1,"files"|ok
+3 \t|"rec":3,"files"|ok
+"3"  # quoted, then a comment|"rec":3,"files"|ok
+'3'   |"rec":3,"files"|ok
+0|"rec":1,"files"|ok
+   # none yet|"rec":1,"files"|ok
+|"rec":1,"files"|ok
+\n- "12"|"rec":1,"files"|flag
+\n  # the earlier one\n  - 12|"rec":1,"files"|flag
+\n\n  - 12|"rec":1,"files"|flag
+EOF
+CPX="$root/$AOS/scripts/check-prompts.sh"; [ -f "$CPX" ] || CPX="$root/scripts/check-prompts.sh"
+got_flag=$(cd "$t" && sh "$CPX" 2>/dev/null | sed -n 's|.*/E\([0-9]*\)_r\.md : recurrence is not a count.*| E\1|p' | tr -d '\n')
+rm -rf "$t"
+[ -z "$r" ] && [ "$got_flag" = "$want_flag" ] && report ok "recurrence is a count; a list is not one (index and linter)" \
+  || report FAIL "recurrence is a count; a list is not one (index and linter)" "every form; linter flags:$want_flag" "wrong:${r:- none} | flagged:$got_flag"
 
 # --- 7. rank.sh rejects bad option values ---------------------------------
 # The option loop shifted 2 for every flag without checking that a value was there.

@@ -278,6 +278,35 @@ if [ -f "$t/project/.agent-os/scripts/rank.sh" ]; then
     && case "$out" in *"UPDATE AGENTS.md"*|*"AGENTS.md"*) true ;; *) false ;; esac \
     && ok "update: @AGENTS.md stub CLAUDE.md is skipped, not an abort" || bad "update on @-import stub: $(printf '%s' "$out" | grep -m1 -E 'ABORT|CLAUDE')"
   cp "$t/claude.bak" "$t/project/CLAUDE.md"
+  # Task 47. The block backup (.aos-prevblock, written when git cannot give the old block
+  # back) was overwritten by the next such update and deleted by one that found the block
+  # current. Every earlier backup must survive -- also across an update that finds the block
+  # current -- and a block already saved adds no file.
+  pb="$t/project/CLAUDE.md.aos-prevblock"; rm -f "$t/project/"*.aos-prevblock*
+  staleblk() { sed "s/## Agent Operating Protocol (agent-os)/## $1/" "$t/claude.bak" > "$t/project/CLAUDE.md"
+               sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true; }
+  staleblk "Edit A"; staleblk "Edit B"; sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true
+  staleblk "Edit C"; staleblk "Edit A"
+  grep -q '^## Edit A$' "$pb" && grep -q '^## Edit B$' "$pb.2" && grep -q '^## Edit C$' "$pb.3" && [ ! -e "$pb.4" ] \
+    && ok "update keeps every earlier .aos-prevblock (.2, .3 ...; a repeat adds none)" \
+    || bad "update .aos-prevblock: $(ls "$t/project" | grep aos-prevblock | tr '\n' ' ')"
+  rm -f "$t/project/"*.aos-prevblock*; cp "$t/claude.bak" "$t/project/CLAUDE.md"
+  # Task 47: --update removes the retired recurrence list form from an installed error
+  # template (CRLF too) and leaves the rest of it as shipped.
+  et="$t/project/.agent-os/prompts/errors/_TEMPLATE.md"
+  awk '{ printf "%s\r\n", $0 } /Bump it on every recurrence\.$/ {
+         printf "%s\r\n", "                        # Alternative form, where the value carries more than a count: list the"
+         printf "%s\r\n", "                        # earlier error ids this one repeats, e.g. [\"12\", \"14\"]." }' \
+    templates/prompts/errors/_TEMPLATE.md > "$et"
+  sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true
+  [ "$(tr -d '\r' < "$et" | cksum)" = "$(cksum < templates/prompts/errors/_TEMPLATE.md)" ] \
+    && ok "update removes the retired recurrence list form from an installed error template" \
+    || bad "update left the error template as: $(grep -c 'Alternative form' "$et") list-form line(s), $(tr -d '\r' < "$et" | diff - templates/prompts/errors/_TEMPLATE.md | grep -c '^[<>]') line(s) off"
+  # Task 47: --update rebuilds an existing index, so a change in what it holds (recof left
+  # it) is part of the update rather than of the project's next commit.
+  ix="$t/project/.agent-os/prompts/index.jsonl"; printf '{"k":"stale"}\n' > "$ix"
+  sh scripts/init.sh --update "$t/project" >/dev/null 2>&1 || true
+  [ -f "$ix" ] && ! grep -q '"stale"' "$ix" && ok "update rebuilds the index" || bad "update left the index as it was"
   # VERSION: the manifest version; +hash only where the plugin dir is a checkout root.
   want=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' .claude-plugin/plugin.json | head -1)
   mkdir -p "$t/plug" "$t/vp"
